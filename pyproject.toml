@@ -9,13 +9,16 @@ dependencies = [
     "mcp>=1.0",
 ]
 
+[project.scripts]
+kll = "kll.__main__:main"
+
 [project.optional-dependencies]
 dev = []
 
 [tool.kll]
 # Reminder: no endpoints are baked in. KLL_LL_ENDPOINT and the session tier come
 # from the environment / a validated per-user LL token at runtime.
-status = "design-phase skeleton; real capture blocked on Potassium extension-point check"
+status = "design-phase; core + read-only preflight built and tested; real capture engine is server-supplied, consent- and tier-gated, and not in this repo"
 
 [build-system]
 requires = ["setuptools>=61"]

@@ -7,11 +7,13 @@ gated Roblox loaders in a real environment and stream the captures to luaulifter
 **lift happens server-side**. KLL never ships luaulifter's lift models; it is the hands, not
 the brain.
 
-> **Status: design phase — boilerplate only.** The build is gated on one unverified
-> assumption: whether Potassium exposes a clean extension point (autoexec folder / local API /
-> plugin hook). If it does, KLL *uses* Potassium and survives its updates automatically. If it
-> does not, "mod without touching the updater" is unsafe and the approach changes. See
-> [docs/DESIGN.md](docs/DESIGN.md). This check needs LAN access to the Windows box.
+> **Status: design phase.** The box-independent core (permissions, telemetry, and a
+> **read-only** Potassium extension-point detector) is built and unit-tested; the real capture
+> path is server-supplied, human-gated, and intentionally **not** in this repo. The build hinged
+> on one unverified assumption — whether Potassium exposes a clean extension point (autoexec
+> folder / local API / plugin hook). `kll preflight` (see below) now answers that *on the Windows
+> box*, read-only, touching no executor. Whether to ride it via a **sanctioned** integration
+> rather than an unsanctioned autoexec drop is still open. See [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Why KLL exists
 
@@ -48,7 +50,7 @@ Each tier degrades gracefully to the next; KLL is only reached for samples the f
 
 | Dir | What it is |
 |---|---|
-| [`mcp/`](mcp/) | Local MCP server exposing a **narrow verb set** (`capture` / `status` / `report`). Lets an agent drive the whole loop; see PERMISSIONS for the tier model. |
+| [`mcp/`](mcp/) | Local MCP server exposing a **narrow verb set** (`preflight` / `capture` / `status` / `report`). `preflight` is a read-only extension-point check; `capture` is a gated stub that touches no executor. Lets an agent drive the whole loop; see PERMISSIONS for the tier model. |
 | [`agent/`](agent/) | Orchestration: sandbox pre-screen → relay → real capture → report. |
 | [`harness/`](harness/) | **Spec only.** The server-supplied real-client instrumentation is delivered at runtime, gated — it is not stored in this repo. |
 | [`docs/`](docs/) | Design, permission model. |

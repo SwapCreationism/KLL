@@ -55,7 +55,12 @@ Open: whose agent — the user's own, or LL's orchestrator. Mainly affects how h
 boundary must be; the lift stays server-gated either way.
 
 ## Open questions / blockers
-- **[blocker]** Potassium extension point: autoexec / local API / plugin hook? (needs the box)
+- **[blocker — partially answered]** Potassium extension point: autoexec / local API / plugin
+  hook? A read-only detector now exists (`kll preflight` / `kll.bridge.detect_extension_points`);
+  on a real Windows install it reports which of these exist, touching no executor. Confirming an
+  autoexec folder answers *whether* a point exists; the design still prefers a **sanctioned**
+  integration over an unsanctioned autoexec drop, and actually *using* the point (the capture
+  engine) stays server-supplied and out of this repo.
 - Potassium ToS for third-party add-ons; pursue a sanctioned integration.
 - Which corpus gates need a real join (tier 3) vs fall to the relay (tier 2) — triage barrage /
   Luarmor v4 / PolSec on the "cross-checks real Roblox presence?" axis.
