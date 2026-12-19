@@ -1,0 +1,36 @@
+# secrets — never commit
+.env
+.env.*
+*.key
+*.pem
+*token*
+*secret*
+hosts.yml
+.netrc
+
+# captures / samples (untrusted, large)
+captures/
+samples/
+*.capture
+*.trace
+
+# python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# node / ts
+node_modules/
+dist/
+build/
+*.tsbuildinfo
+
+# rust
+target/
+
+# os / editor
+.DS_Store
+*.log
+.idea/
+.vscode/
