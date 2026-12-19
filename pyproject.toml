@@ -1,0 +1,22 @@
+[project]
+name = "kll"
+version = "0.0.1"
+description = "KLL — thin Potassium capture client + MCP for luaulifter"
+requires-python = ">=3.9"
+# The MCP runtime needs the SDK (and Python 3.10+ for recent versions); the
+# core logic (permissions, telemetry) is SDK-free and runs on 3.9 for tests.
+dependencies = [
+    "mcp>=1.0",
+]
+
+[project.optional-dependencies]
+dev = []
+
+[tool.kll]
+# Reminder: no endpoints are baked in. KLL_LL_ENDPOINT and the session tier come
+# from the environment / a validated per-user LL token at runtime.
+status = "design-phase skeleton; real capture blocked on Potassium extension-point check"
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
