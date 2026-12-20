@@ -55,12 +55,19 @@ Open: whose agent — the user's own, or LL's orchestrator. Mainly affects how h
 boundary must be; the lift stays server-gated either way.
 
 ## Open questions / blockers
-- **[blocker — partially answered]** Potassium extension point: autoexec / local API / plugin
-  hook? A read-only detector now exists (`kll preflight` / `kll.bridge.detect_extension_points`);
-  on a real Windows install it reports which of these exist, touching no executor. Confirming an
-  autoexec folder answers *whether* a point exists; the design still prefers a **sanctioned**
-  integration over an unsanctioned autoexec drop, and actually *using* the point (the capture
-  engine) stays server-supplied and out of this repo.
+- **[RESOLVED 2026-12-19]** Potassium extension point: it is the **autoexec folder**
+  (`%LOCALAPPDATA%\Potassium\autoexec`, confirmed present + populated on a real install;
+  `scripts/autoexec`, `plugins`, `api.port`, `.potassium-api` absent). `kll preflight` /
+  `kll.bridge.detect_extension_points` detects it read-only. Caveat found in use: autoexec
+  runs only on the *first* attach per session and can't carry the key, so the reliable path
+  is still the execute box (drop harness in `workspace\`, `loadstring(readfile(...))()`). The
+  full capture→resolve→lift pipeline was proven end-to-end against sportsclub/Drill City
+  (2026-12-19): capture the stage, resolve the Luraph constant pool live via `getconstants`,
+  recover remote signatures from the game's own script-level decompile, lift with devirt.
+  The design still prefers a **sanctioned** integration; actually *using* the point (the
+  capture engine) stays server-supplied and out of this repo. `kll/pipeline.py` now encodes
+  the agent's orchestration (prescreen → escalate-to-capture-only-if-gated → redacted report),
+  with the Potassium bridge injected and tier-clamping enforced.
 - Potassium ToS for third-party add-ons; pursue a sanctioned integration.
 - Which corpus gates need a real join (tier 3) vs fall to the relay (tier 2) — triage barrage /
   Luarmor v4 / PolSec on the "cross-checks real Roblox presence?" axis.
