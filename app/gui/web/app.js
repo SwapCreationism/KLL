@@ -32,16 +32,25 @@ async function checkPrereqs() {
   installBtn.hidden = true;
   cont.disabled = true;
 
-  if (!invoke) {
-    // opened outside the app (plain browser) — can't probe
-    note.textContent = "Run the KLL app to check your setup.";
+  const fail = (msg) => {
+    setCheck("chk-fishstrap", "bad", "unknown");
+    setCheck("chk-potassium", "bad", "unknown");
+    note.textContent = msg;
+  };
+  if (!window.__TAURI__) {
+    // opened outside the app (plain browser) — the Tauri bridge isn't present
+    fail("Run the KLL app to check your setup (no Tauri bridge here).");
     return;
   }
   let r;
   try {
     r = await invoke("check_prereqs");
   } catch (e) {
-    note.textContent = "check failed: " + e;
+    fail("check failed: " + e);
+    return;
+  }
+  if (!r) {
+    fail("check returned nothing — the backend bridge may be unavailable.");
     return;
   }
 
