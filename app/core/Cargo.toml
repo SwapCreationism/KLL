@@ -2,9 +2,11 @@
 name = "kll-core"
 version = "0.1.0"
 edition = "2021"
-description = "KLL shared core: scrubber, permissions, pipeline, bridge/lifter traits. Lift logic is server-side and NOT in this crate."
+description = "KLL shared core: scrubber, permissions, pipeline, prereqs, luaulifter client. Lift logic is server-side and NOT in this crate."
 
 [dependencies]
 regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+ureq = { version = "2", features = ["json"] }
+keyring = { version = "3", features = ["apple-native", "windows-native"] }

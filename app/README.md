@@ -52,13 +52,27 @@ GET  {base}/v1/lift/{id}  Authorization: Bearer <LL token>
 `lifter::MockLifter` implements this offline for dev; swap in an `HttpLifter` against
 the real endpoints (token from the keychain) for production.
 
-## Wiring left (next increments)
+## What's wired
 - `bridge::LocalPotassium` — **done**: discovers the Potassium data dir, drops the
   server-supplied harness in `workspace\`, polls for `exec_capture_*.json` + the
-  done marker, and bundles them. Triggering the run stays user-driven (attach +
-  run; Potassium's only extension point is the first-attach `autoexec`). Still to
-  wire: the **harness source** — fetch the server-supplied harness from luaulifter
-  (dev: `KLL_HARNESS` env) so `LocalPotassium::new(install, harness)` gets it.
-- `HttpLifter` — the real luaulifter client (keychain token) against the API contract.
-- Render the Blender assets (RENDER_LIST.md) into `gui/web/assets/`.
-- Build/verify the GUI with the Tauri toolchain (`cargo tauri dev`).
+  done marker, bundles them. Triggering stays user-driven (first-attach `autoexec`).
+- `net::LuaulifterClient` — **done**: the real luaulifter client (ureq). `upload`,
+  `poll`, and `fetch_harness` against the API contract above; LL token from the OS
+  keychain (`net::load_ll_token`), never a file. Used when `KLL_LL_BASE` is set,
+  else the `MockLifter` + `KLL_HARNESS` for dev.
+- `net::GithubFishstrapInstaller` — **done**: resolves the latest official release
+  asset and downloads/runs it (user-consented via the UI button / `kll
+  install-fishstrap`). Repo via `KLL_FISHSTRAP_REPO`. Potassium has no equivalent.
+- `prereqs::check` — **done**: launch check (Fishstrap detect, Potassium fingerprint).
+- GUI compiles (`cargo check` on `gui/src-tauri`, tauri v2).
+
+## Config / env
+- `KLL_LL_BASE` — luaulifter base URL (e.g. `https://luaulifter.com`); unset = dev mock.
+- keychain: service `kll`, account `ll_token` — the per-user LL token.
+- `KLL_FISHSTRAP_REPO` — `owner/repo` of the official Fishstrap releases (verify).
+- `KLL_HARNESS` — dev-only local harness when not fetching from the server.
+
+## Still to do
+- **Verify the Fishstrap repo** value and confirm `install` end to end on Windows.
+- Render the Blender assets (RENDER_LIST.md) into `gui/web/assets/` (placeholders in now).
+- A live `cargo tauri dev` window run (only `cargo check` done here — no desktop launch).
