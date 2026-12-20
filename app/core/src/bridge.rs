@@ -1,11 +1,19 @@
 //! The local-Potassium bridge: drive the user's OWN Potassium on this box to run
-//! the server-supplied capture harness over a target and return the (unscrubbed,
-//! on-box) capture. The concrete driver writes the harness into Potassium's
-//! workspace and runs it through the executor (extension point: the `autoexec`
-//! folder, first-attach-only, so the execute path is used). The harness itself is
-//! server-supplied and NOT stored here — the client ships no capture engine.
+//! the server-supplied capture harness and return the (unscrubbed, on-box) capture.
+//!
+//! The driver discovers the install, drops the harness into Potassium's `workspace`,
+//! and reads back the capture files the harness writes (`exec_capture_*.json`, with
+//! an `exec_capture_done.json` marker). Triggering the run is the one step the app
+//! cannot force headlessly (Potassium's only extension point is the first-attach
+//! `autoexec`), so `capture` drops the harness and polls; the UI tells the user to
+//! attach + run. The harness is SERVER-SUPPLIED (injected here), never shipped in
+//! this crate — the client carries no capture engine. Scrubbing happens in the
+//! pipeline after this returns.
 
 use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Capture {
@@ -17,18 +25,236 @@ pub struct Capture {
 }
 
 pub trait PotassiumBridge {
-    /// Run the server-supplied harness over `script_ref` on the local Potassium.
-    /// Errors (no executor, kick, timeout) come back as a message — never a secret.
     fn capture(&self, script_ref: &str, place_id: u64) -> Result<Capture, String>;
 }
 
-/// The real local driver — not wired in this crate (the harness is server-supplied
-/// and the install path is discovered at runtime). Returns a clear, secret-free
-/// error so the pipeline reports "blocked", not a crash.
-pub struct LocalPotassium;
+/// A discovered Potassium install: the data dir (holds `workspace` and `autoexec`)
+/// and, when found, the randomized exe path (presence check only).
+#[derive(Clone, Debug)]
+pub struct Install {
+    pub data_dir: PathBuf,
+    pub workspace: PathBuf,
+    pub autoexec: PathBuf,
+    pub exe: Option<PathBuf>,
+}
+
+impl Install {
+    /// Build from a Potassium data dir (e.g. `%LOCALAPPDATA%\Potassium`) if it has
+    /// a `workspace` subfolder.
+    pub fn from_data_dir(data_dir: &Path) -> Option<Install> {
+        let workspace = data_dir.join("workspace");
+        if !workspace.is_dir() {
+            return None;
+        }
+        Some(Install {
+            workspace,
+            autoexec: data_dir.join("autoexec"),
+            data_dir: data_dir.to_path_buf(),
+            exe: find_exe(data_dir),
+        })
+    }
+}
+
+/// Look for a `Potassium.exe` at or under `base` (shallow), best-effort.
+fn find_exe(base: &Path) -> Option<PathBuf> {
+    let direct = base.join("Potassium.exe");
+    if direct.is_file() {
+        return Some(direct);
+    }
+    let entries = fs::read_dir(base).ok()?;
+    for e in entries.flatten() {
+        let p = e.path();
+        if p.is_file() && p.file_name().map(|n| n == "Potassium.exe").unwrap_or(false) {
+            return Some(p);
+        }
+        if p.is_dir() {
+            let nested = p.join("Potassium.exe");
+            if nested.is_file() {
+                return Some(nested);
+            }
+        }
+    }
+    None
+}
+
+/// Conventional Windows locations for the Potassium DATA dir (never hardcode the
+/// randomized exe folder — the data dir is stable at %LOCALAPPDATA%\Potassium).
+pub fn default_data_dirs() -> Vec<PathBuf> {
+    let mut v = Vec::new();
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        v.push(PathBuf::from(local).join("Potassium"));
+    }
+    v
+}
+
+/// First existing install among the given data dirs.
+pub fn discover(data_dirs: &[PathBuf]) -> Option<Install> {
+    data_dirs.iter().find_map(|d| Install::from_data_dir(d))
+}
+
+/// Read the capture files the harness wrote, once the done marker is present.
+/// Returns (done?, [(name, bytes)]). Pure over the filesystem — unit-testable.
+pub fn collect_captures(workspace: &Path) -> (bool, Vec<(String, Vec<u8>)>) {
+    let done = workspace.join("exec_capture_done.json").is_file();
+    let mut caps = Vec::new();
+    if let Ok(entries) = fs::read_dir(workspace) {
+        let mut names: Vec<_> = entries
+            .flatten()
+            .filter_map(|e| {
+                let n = e.file_name().to_string_lossy().into_owned();
+                (n.starts_with("exec_capture_") && n.ends_with(".json") && !n.contains("done"))
+                    .then_some((n, e.path()))
+            })
+            .collect();
+        names.sort();
+        for (n, p) in names {
+            if let Ok(bytes) = fs::read(&p) {
+                caps.push((n, bytes));
+            }
+        }
+    }
+    (done, caps)
+}
+
+/// Bundle the capture files into one JSON body: {"captures":[{"name","body"}...]}.
+pub fn bundle(place_id: u64, caps: &[(String, Vec<u8>)]) -> String {
+    let items: Vec<serde_json::Value> = caps
+        .iter()
+        .map(|(n, b)| {
+            serde_json::json!({ "name": n, "body": String::from_utf8_lossy(b) })
+        })
+        .collect();
+    serde_json::json!({ "place_id": place_id, "captures": items }).to_string()
+}
+
+/// The real local driver. Holds a discovered install, the SERVER-SUPPLIED harness,
+/// a harness file name, and a poll budget. `capture` drops the harness and waits
+/// for the run's output (the attach/run itself is user-driven).
+pub struct LocalPotassium {
+    pub install: Install,
+    pub harness: String,
+    pub harness_name: String,
+    pub poll_timeout: Duration,
+    pub poll_interval: Duration,
+}
+
+impl LocalPotassium {
+    pub fn new(install: Install, harness: String) -> Self {
+        Self {
+            install,
+            harness,
+            harness_name: "kll_capture.luau".into(),
+            poll_timeout: Duration::from_secs(90),
+            poll_interval: Duration::from_millis(500),
+        }
+    }
+}
 
 impl PotassiumBridge for LocalPotassium {
-    fn capture(&self, _script_ref: &str, _place_id: u64) -> Result<Capture, String> {
-        Err("local Potassium driver not wired (extension point: autoexec; harness is server-supplied)".into())
+    fn capture(&self, _script_ref: &str, place_id: u64) -> Result<Capture, String> {
+        if self.harness.trim().is_empty() {
+            return Err("no capture harness (server-supplied) available".into());
+        }
+        // drop the server-supplied harness for the user to run on attach
+        let hp = self.install.workspace.join(&self.harness_name);
+        fs::write(&hp, &self.harness).map_err(|e| format!("could not write harness: {e}"))?;
+
+        let deadline = Instant::now() + self.poll_timeout;
+        loop {
+            let (done, caps) = collect_captures(&self.install.workspace);
+            if done && !caps.is_empty() {
+                let _ = fs::remove_file(&hp); // tidy the harness off the box
+                return Ok(Capture {
+                    id: format!("cap-{place_id}"),
+                    body: bundle(place_id, &caps),
+                    place_id,
+                });
+            }
+            if Instant::now() >= deadline {
+                let _ = fs::remove_file(&hp);
+                return Err("no capture yet — attach Potassium and run the harness, then retry".into());
+            }
+            std::thread::sleep(self.poll_interval);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp() -> PathBuf {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static N: AtomicU64 = AtomicU64::new(0);
+        let p = std::env::temp_dir().join(format!(
+            "kll_br_{}_{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&p);
+        fs::create_dir_all(p.join("workspace")).unwrap();
+        p
+    }
+
+    #[test]
+    fn discover_finds_install_with_workspace() {
+        let base = tmp();
+        let inst = Install::from_data_dir(&base).unwrap();
+        assert!(inst.workspace.ends_with("workspace"));
+        assert_eq!(inst.autoexec.file_name().unwrap(), "autoexec");
+    }
+
+    #[test]
+    fn discover_none_without_workspace() {
+        let base = std::env::temp_dir().join("kll_no_ws_xyz");
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        assert!(Install::from_data_dir(&base).is_none());
+    }
+
+    #[test]
+    fn collect_requires_done_marker() {
+        let base = tmp();
+        let ws = base.join("workspace");
+        fs::write(ws.join("exec_capture_01.json"), b"{\"source\":\"x\"}").unwrap();
+        let (done, caps) = collect_captures(&ws);
+        assert!(!done); // no done marker yet
+        assert_eq!(caps.len(), 1); // but the file is seen
+    }
+
+    #[test]
+    fn capture_bundles_after_done() {
+        let base = tmp();
+        let ws = base.join("workspace");
+        fs::write(ws.join("exec_capture_01.json"), b"{\"source\":\"aa\"}").unwrap();
+        fs::write(ws.join("exec_capture_02.json"), b"{\"source\":\"bb\"}").unwrap();
+        fs::write(ws.join("exec_capture_done.json"), b"{\"count\":2}").unwrap();
+        let inst = Install::from_data_dir(&base).unwrap();
+        let drv = LocalPotassium::new(inst, "-- harness".into());
+        let cap = drv.capture("target", 42).unwrap();
+        assert_eq!(cap.place_id, 42);
+        // the two capture-file bodies are bundled (inner quotes are JSON-escaped)
+        assert!(cap.body.contains("aa") && cap.body.contains("bb"));
+        assert!(cap.body.contains("exec_capture_01.json") && cap.body.contains("exec_capture_02.json"));
+        assert!(cap.body.contains("\"place_id\":42"));
+    }
+
+    #[test]
+    fn capture_times_out_without_done() {
+        let base = tmp();
+        let inst = Install::from_data_dir(&base).unwrap();
+        let mut drv = LocalPotassium::new(inst, "-- harness".into());
+        drv.poll_timeout = Duration::from_millis(10);
+        drv.poll_interval = Duration::from_millis(5);
+        let err = drv.capture("target", 1).unwrap_err();
+        assert!(err.contains("attach Potassium"));
+    }
+
+    #[test]
+    fn capture_refuses_empty_harness() {
+        let base = tmp();
+        let inst = Install::from_data_dir(&base).unwrap();
+        let drv = LocalPotassium::new(inst, "   ".into());
+        assert!(drv.capture("t", 1).is_err());
     }
 }

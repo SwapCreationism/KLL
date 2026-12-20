@@ -6,7 +6,7 @@
 //! OS keychain and swaps in the real HttpLifter.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use kll_core::bridge::LocalPotassium;
+use kll_core::bridge::{discover, default_data_dirs, LocalPotassium, PotassiumBridge};
 use kll_core::lifter::MockLifter;
 use kll_core::permissions::Tier;
 use kll_core::pipeline::{run, Prescreen};
@@ -16,15 +16,20 @@ fn capture(target: String, place: Option<u64>) -> Result<serde_json::Value, Stri
     // A real run gets tier from the LL session and the prescreen from a local
     // sandbox; here we stub a gated prescreen so the flow is exercised end to end.
     let prescreen = |_s: &str| Prescreen { lifted: false, gated: true };
-    let bridge = LocalPotassium;
     let lifter = MockLifter;
+    let harness = std::env::var("KLL_HARNESS").unwrap_or_default();
+    let bridge: Option<LocalPotassium> = match discover(&default_data_dirs()) {
+        Some(inst) if !harness.trim().is_empty() => Some(LocalPotassium::new(inst, harness)),
+        _ => None,
+    };
+    let bridge_ref = bridge.as_ref().map(|b| b as &dyn PotassiumBridge);
     let outcome = run(
         &target,
         place.unwrap_or(0),
         Tier::Basic,
         Tier::Basic,
         &prescreen,
-        Some(&bridge),
+        bridge_ref,
         &lifter,
         &[],
     )

@@ -53,8 +53,12 @@ GET  {base}/v1/lift/{id}  Authorization: Bearer <LL token>
 the real endpoints (token from the keychain) for production.
 
 ## Wiring left (next increments)
-- `bridge::LocalPotassium::capture` — discover the Potassium install, drop the
-  server-supplied harness in `workspace\`, run via the executor, pull + return the
-  capture. (Currently returns a clear "not wired" error.)
-- `HttpLifter` — the real luaulifter client (keychain token).
+- `bridge::LocalPotassium` — **done**: discovers the Potassium data dir, drops the
+  server-supplied harness in `workspace\`, polls for `exec_capture_*.json` + the
+  done marker, and bundles them. Triggering the run stays user-driven (attach +
+  run; Potassium's only extension point is the first-attach `autoexec`). Still to
+  wire: the **harness source** — fetch the server-supplied harness from luaulifter
+  (dev: `KLL_HARNESS` env) so `LocalPotassium::new(install, harness)` gets it.
+- `HttpLifter` — the real luaulifter client (keychain token) against the API contract.
 - Render the Blender assets (RENDER_LIST.md) into `gui/web/assets/`.
+- Build/verify the GUI with the Tauri toolchain (`cargo tauri dev`).

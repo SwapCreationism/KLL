@@ -1,6 +1,6 @@
 //! `kll` — command-line front-end to the capture pipeline (also the headless path).
 //! Lift stays server-side; this just drives the local bridge + the luaulifter client.
-use kll_core::bridge::LocalPotassium;
+use kll_core::bridge::{discover, default_data_dirs, LocalPotassium, PotassiumBridge};
 use kll_core::lifter::MockLifter;
 use kll_core::permissions::Tier;
 use kll_core::pipeline::{run, Prescreen};
@@ -28,12 +28,18 @@ fn main() {
     }
 
     // A real run gets its tier + a live sandbox prescreen + the LL client from config.
-    // Here: the local bridge (not wired -> Blocked), BASIC tier, a stub gated prescreen.
+    // Here: discover the local Potassium; the harness is server-supplied (dev: via
+    // KLL_HARNESS). With an install + harness we drive it; otherwise no bridge -> Blocked.
     let prescreen = |_s: &str| Prescreen { lifted: false, gated: true };
-    let bridge = LocalPotassium;
     let lifter = MockLifter;
+    let harness = std::env::var("KLL_HARNESS").unwrap_or_default();
+    let bridge: Option<LocalPotassium> = match discover(&default_data_dirs()) {
+        Some(inst) if !harness.trim().is_empty() => Some(LocalPotassium::new(inst, harness)),
+        _ => None,
+    };
+    let bridge_ref = bridge.as_ref().map(|b| b as &dyn PotassiumBridge);
 
-    match run(target, place, Tier::Basic, Tier::Basic, &prescreen, Some(&bridge), &lifter, &[]) {
+    match run(target, place, Tier::Basic, Tier::Basic, &prescreen, bridge_ref, &lifter, &[]) {
         Ok(outcome) => println!("{outcome:?}"),
         Err(e) => {
             eprintln!("error: {e}");
