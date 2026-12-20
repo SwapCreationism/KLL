@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>KLL</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- Event-driven only: no animation loop, nothing repaints unless the user acts,
+       so the app idles at ~0 GPU and does not cost Roblox frames. All art is
+       pre-rendered static assets (see ../../assets/RENDER_LIST.md). -->
+  <header class="bar">
+    <img class="logo" src="assets/logo.webp" alt="" onerror="this.style.visibility='hidden'" />
+    <span class="title">KLL</span>
+    <span class="sub">luaulifter capture client</span>
+  </header>
+
+  <main>
+    <!-- Screen 1: target -->
+    <section id="screen-target" class="screen active">
+      <h2>Target</h2>
+      <label>Loader URL or script_key
+        <input id="target" type="text" placeholder="loader.example/loader.luau  or  a script_key" />
+      </label>
+      <label>Place id (optional)
+        <input id="place" type="text" inputmode="numeric" placeholder="0" />
+      </label>
+      <p class="note">Runs on your own Potassium + your own luaulifter account. The
+        capture is scrubbed on this box; nothing with a key/HWID leaves it. The lift
+        runs on the luaulifter server — this app never deobfuscates locally.</p>
+      <button id="go" class="primary">Capture</button>
+    </section>
+
+    <!-- Screen 2: progress -->
+    <section id="screen-progress" class="screen">
+      <h2>Capturing</h2>
+      <ol class="steps">
+        <li data-step="prescreen">Prescreen in sandbox</li>
+        <li data-step="capture">Capture on local Potassium</li>
+        <li data-step="scrub">Scrub secrets (0-before-release)</li>
+        <li data-step="upload">Upload to luaulifter</li>
+        <li data-step="lift">Server-side lift</li>
+      </ol>
+      <p id="progress-note" class="note"></p>
+    </section>
+
+    <!-- Screen 3: results -->
+    <section id="screen-results" class="screen">
+      <h2>Result</h2>
+      <div id="result-status" class="status"></div>
+      <pre id="result-source" class="source"></pre>
+      <button id="again" class="primary">New capture</button>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

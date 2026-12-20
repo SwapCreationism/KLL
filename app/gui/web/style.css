@@ -1,0 +1,44 @@
+/* KLL GUI — static styling only, no animation loop (idle = 0 GPU).
+   Palette is placeholder; final look comes from Blender-rendered assets
+   (see ../../assets/RENDER_LIST.md). No emoji icons anywhere. */
+:root {
+  --bg: #0e0f13; --panel: #16181f; --ink: #e8eaf0; --muted: #9aa0ad;
+  --accent: #6ea8fe; --warn: #e0a84e; --ok: #5fd08a; --line: #262a33;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font: 14px/1.5 -apple-system, "Segoe UI", system-ui, sans-serif;
+}
+.bar {
+  display: flex; align-items: center; gap: 10px;
+  padding: 12px 18px; background: var(--panel); border-bottom: 1px solid var(--line);
+}
+.logo { width: 24px; height: 24px; }
+.bar .title { font-weight: 700; letter-spacing: .5px; }
+.bar .sub { color: var(--muted); font-size: 12px; }
+main { padding: 22px 26px; max-width: 820px; margin: 0 auto; }
+.screen { display: none; }
+.screen.active { display: block; }
+h2 { margin: 0 0 16px; font-size: 18px; }
+label { display: block; margin: 0 0 14px; color: var(--muted); font-size: 12px; }
+input {
+  display: block; width: 100%; margin-top: 6px; padding: 10px 12px;
+  background: #0b0c10; color: var(--ink); border: 1px solid var(--line); border-radius: 8px;
+}
+.note { color: var(--muted); font-size: 12px; margin: 14px 0; }
+button.primary {
+  padding: 10px 18px; border: 0; border-radius: 8px; cursor: pointer;
+  background: var(--accent); color: #07121f; font-weight: 600;
+}
+.steps { list-style: none; padding: 0; margin: 8px 0; }
+.steps li { padding: 8px 12px; border-left: 2px solid var(--line); color: var(--muted); }
+.steps li.active { border-color: var(--accent); color: var(--ink); }
+.steps li.done { border-color: var(--ok); color: var(--ink); }
+.steps li.warn { border-color: var(--warn); color: var(--ink); }
+.status { padding: 10px 12px; background: var(--panel); border-radius: 8px; margin-bottom: 12px; }
+.source {
+  background: #0b0c10; border: 1px solid var(--line); border-radius: 8px;
+  padding: 12px; max-height: 420px; overflow: auto; white-space: pre-wrap;
+  font-family: "SF Mono", ui-monospace, Menlo, monospace; font-size: 12px;
+}

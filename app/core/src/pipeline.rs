@@ -9,8 +9,10 @@ use crate::bridge::PotassiumBridge;
 use crate::lifter::{LiftResult, Lifter};
 use crate::permissions::{authorize, effective, Tier};
 use crate::scrub::assert_clean;
+use serde::Serialize;
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
 pub enum Outcome {
     /// The sandbox recovered it; no executor touched.
     LiftedInSandbox,

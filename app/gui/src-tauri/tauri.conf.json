@@ -1,0 +1,14 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "KLL",
+  "version": "0.1.0",
+  "identifier": "app.luaulifter.kll",
+  "build": { "frontendDist": "../web" },
+  "app": {
+    "windows": [
+      { "title": "KLL", "width": 1000, "height": 680, "resizable": true }
+    ],
+    "security": { "csp": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'" }
+  },
+  "bundle": { "active": true, "targets": "all", "icon": ["assets/icon.png"] }
+}
