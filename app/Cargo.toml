@@ -1,3 +1,5 @@
 [workspace]
 resolver = "2"
 members = ["core", "cli"]
+# The Tauri GUI builds standalone via the tauri toolchain, not as a workspace member.
+exclude = ["gui/src-tauri"]
