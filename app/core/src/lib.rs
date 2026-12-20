@@ -11,3 +11,4 @@ pub mod permissions;
 pub mod bridge;
 pub mod lifter;
 pub mod pipeline;
+pub mod prereqs;

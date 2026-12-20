@@ -37,9 +37,22 @@ fn capture(target: String, place: Option<u64>) -> Result<serde_json::Value, Stri
     serde_json::to_value(outcome).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn check_prereqs() -> serde_json::Value {
+    let r = kll_core::prereqs::check();
+    let fishstrap = matches!(r.fishstrap, kll_core::prereqs::Presence::Found(_));
+    let potassium = match &r.potassium {
+        Some(p) if p.confident() => serde_json::json!({ "found": true, "score": p.score }),
+        Some(p) => serde_json::json!({ "found": false, "weak": true, "score": p.score }),
+        None => serde_json::json!({ "found": false }),
+    };
+    let actions: Vec<String> = r.actions.iter().map(|a| format!("{a:?}")).collect();
+    serde_json::json!({ "fishstrap": fishstrap, "potassium": potassium, "actions": actions })
+}
+
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![capture])
+        .invoke_handler(tauri::generate_handler![capture, check_prereqs])
         .run(tauri::generate_context!())
         .expect("error while running KLL");
 }

@@ -6,12 +6,24 @@ use kll_core::permissions::Tier;
 use kll_core::pipeline::{run, Prescreen};
 
 fn usage() -> ! {
-    eprintln!("usage: kll capture <loader-url-or-script_key> [--place <id>]");
+    eprintln!("usage: kll check");
+    eprintln!("       kll capture <loader-url-or-script_key> [--place <id>]");
     std::process::exit(2);
 }
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.len() >= 2 && args[1] == "check" {
+        let r = kll_core::prereqs::check();
+        println!("fishstrap: {:?}", r.fishstrap);
+        println!("potassium: {}", match &r.potassium {
+            Some(p) if p.confident() => format!("found (score {}/4) at {}", p.score, p.data_dir.display()),
+            Some(p) => format!("weak match (score {}/4) — fingerprint not confident", p.score),
+            None => "not found".into(),
+        });
+        println!("actions: {:?}", r.actions);
+        return;
+    }
     if args.len() < 3 || args[1] != "capture" {
         usage();
     }
