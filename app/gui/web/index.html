@@ -17,8 +17,31 @@
   </header>
 
   <main>
+    <!-- Screen 0: setup (runs at launch) -->
+    <section id="screen-setup" class="screen active">
+      <h2>Setup</h2>
+      <ul class="checks">
+        <li id="chk-fishstrap">
+          <span class="dot"></span>
+          <span class="clabel">Fishstrap</span>
+          <span class="cstate">checking…</span>
+          <button id="install-fishstrap" class="secondary" hidden>Install</button>
+        </li>
+        <li id="chk-potassium">
+          <span class="dot"></span>
+          <span class="clabel">Potassium</span>
+          <span class="cstate">checking…</span>
+        </li>
+      </ul>
+      <p id="setup-note" class="note"></p>
+      <div class="row">
+        <button id="recheck" class="secondary">Re-check</button>
+        <button id="continue" class="primary" disabled>Continue</button>
+      </div>
+    </section>
+
     <!-- Screen 1: target -->
-    <section id="screen-target" class="screen active">
+    <section id="screen-target" class="screen">
       <h2>Target</h2>
       <label>Loader URL or script_key
         <input id="target" type="text" placeholder="loader.example/loader.luau  or  a script_key" />

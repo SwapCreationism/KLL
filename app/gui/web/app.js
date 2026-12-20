@@ -1,10 +1,10 @@
-// KLL GUI logic — event-driven, no polling loop. Calls the Tauri `capture`
-// command (kll-core pipeline) and renders the result. The lift is server-side;
-// this only shows what the backend returns.
+// KLL GUI logic — event-driven, no polling loop. Launch runs the prereq check
+// (Fishstrap + Potassium); capture calls the Tauri `capture` command (kll-core
+// pipeline). The lift is server-side; this only shows what the backend returns.
 const invoke = (cmd, args) =>
-  (window.__TAURI__?.core?.invoke ?? window.__TAURI__?.invoke)(cmd, args);
+  (window.__TAURI__?.core?.invoke ?? window.__TAURI__?.invoke)?.(cmd, args);
 
-const screens = ["target", "progress", "results"];
+const screens = ["setup", "target", "progress", "results"];
 function show(name) {
   for (const s of screens)
     document.getElementById("screen-" + s).classList.toggle("active", s === name);
@@ -14,6 +14,71 @@ function markStep(step, state) {
   if (li) li.className = state || "";
 }
 
+// ---- Setup / prereqs (runs at launch) ----
+function setCheck(id, state, text) {
+  const li = document.getElementById(id);
+  if (!li) return;
+  li.className = state; // ok | bad | checking
+  li.querySelector(".cstate").textContent = text;
+}
+
+async function checkPrereqs() {
+  const note = document.getElementById("setup-note");
+  const cont = document.getElementById("continue");
+  const installBtn = document.getElementById("install-fishstrap");
+  setCheck("chk-fishstrap", "checking", "checking…");
+  setCheck("chk-potassium", "checking", "checking…");
+  note.textContent = "";
+  installBtn.hidden = true;
+  cont.disabled = true;
+
+  if (!invoke) {
+    // opened outside the app (plain browser) — can't probe
+    note.textContent = "Run the KLL app to check your setup.";
+    return;
+  }
+  let r;
+  try {
+    r = await invoke("check_prereqs");
+  } catch (e) {
+    note.textContent = "check failed: " + e;
+    return;
+  }
+
+  // Fishstrap
+  if (r.fishstrap) {
+    setCheck("chk-fishstrap", "ok", "installed");
+  } else {
+    setCheck("chk-fishstrap", "bad", "not installed");
+    installBtn.hidden = false;
+  }
+
+  // Potassium (fingerprint-only; no public installer)
+  if (r.potassium?.found) {
+    setCheck("chk-potassium", "ok", "found");
+    cont.disabled = false;
+  } else if (r.potassium?.weak) {
+    setCheck("chk-potassium", "bad", "weak match");
+    note.textContent = "A Potassium data dir was found but didn't fingerprint cleanly. Open Potassium once, then Re-check.";
+  } else {
+    setCheck("chk-potassium", "bad", "not found");
+    note.textContent = "Potassium has no public installer — install it yourself, open it once, then Re-check. Capture needs it.";
+  }
+}
+
+async function installFishstrap() {
+  const note = document.getElementById("setup-note");
+  note.textContent = "Downloading and running the Fishstrap installer…";
+  try {
+    const path = await invoke("install_fishstrap");
+    note.textContent = "Fishstrap installed: " + path;
+  } catch (e) {
+    note.textContent = "install failed: " + e;
+  }
+  checkPrereqs();
+}
+
+// ---- Capture ----
 async function runCapture() {
   const target = document.getElementById("target").value.trim();
   if (!target) return;
@@ -38,8 +103,6 @@ function renderResult(o) {
   const statusEl = document.getElementById("result-status");
   const srcEl = document.getElementById("result-source");
   srcEl.textContent = "";
-  // Outcome is tagged by `status` (serde): lifted_in_sandbox | inconclusive |
-  // blocked | lifted | error
   switch (o?.status) {
     case "lifted":
       ["prescreen", "capture", "scrub", "upload", "lift"].forEach((s) => markStep(s, "done"));
@@ -66,5 +129,11 @@ function renderResult(o) {
   show("results");
 }
 
+document.getElementById("recheck").addEventListener("click", checkPrereqs);
+document.getElementById("install-fishstrap").addEventListener("click", installFishstrap);
+document.getElementById("continue").addEventListener("click", () => show("target"));
 document.getElementById("go").addEventListener("click", runCapture);
 document.getElementById("again").addEventListener("click", () => show("target"));
+
+// Launch: run setup immediately.
+checkPrereqs();
