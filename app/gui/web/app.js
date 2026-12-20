@@ -141,6 +141,18 @@ function renderResult(o) {
 document.getElementById("recheck").addEventListener("click", checkPrereqs);
 document.getElementById("install-fishstrap").addEventListener("click", installFishstrap);
 document.getElementById("continue").addEventListener("click", () => show("target"));
+async function runExample() {
+  show("progress");
+  for (const s of ["prescreen", "capture", "scrub", "upload", "lift"]) markStep(s, "");
+  document.getElementById("progress-note").textContent = "bundled example — offline demo";
+  try {
+    renderResult(await invoke("run_example"));
+  } catch (e) {
+    document.getElementById("progress-note").textContent = "error: " + e;
+  }
+}
+
+document.getElementById("example").addEventListener("click", runExample);
 document.getElementById("go").addEventListener("click", runCapture);
 document.getElementById("again").addEventListener("click", () => show("target"));
 

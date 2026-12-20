@@ -42,6 +42,20 @@ fn capture(target: String, place: Option<u64>) -> Result<serde_json::Value, Stri
     serde_json::to_value(outcome).map_err(|e| e.to_string())
 }
 
+/// A bundled, proven example lift — lets the user see the full flow offline
+/// (no live target, no Potassium capture, no server). Clearly labeled as a demo.
+#[tauri::command]
+fn run_example() -> serde_json::Value {
+    serde_json::json!({
+        "status": "lifted",
+        "tier": "Basic",
+        "result": {
+            "summary": "Bundled example — a proven lift (demo, offline; not a live capture or server call)",
+            "source": include_str!("example_lift.luau"),
+        }
+    })
+}
+
 #[tauri::command]
 fn check_prereqs() -> serde_json::Value {
     let r = check();
@@ -69,7 +83,7 @@ fn install_fishstrap() -> Result<String, String> {
 
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![capture, check_prereqs, install_fishstrap])
+        .invoke_handler(tauri::generate_handler![capture, check_prereqs, install_fishstrap, run_example])
         .run(tauri::generate_context!())
         .expect("error while running KLL");
 }
