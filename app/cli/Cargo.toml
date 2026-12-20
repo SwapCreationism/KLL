@@ -1,0 +1,12 @@
+[package]
+name = "kll-cli"
+version = "0.1.0"
+edition = "2021"
+description = "KLL command-line front-end (capture pipeline, headless)."
+
+[[bin]]
+name = "kll"
+path = "src/main.rs"
+
+[dependencies]
+kll-core = { path = "../core" }
