@@ -379,6 +379,20 @@ async function installDepA() {
 // ---- input: value / file source toggle + drag-drop -------------------------
 let pickedFileName = "";
 let srcMode = "text";
+
+// The Loader field wants a URL (the harness does game:HttpGet(url)). People paste
+// the whole one-liner instead — `loadstring(game:HttpGet("URL"))()` — so pull the
+// URL out of that if we see it; otherwise use the trimmed input as-is.
+function normalizeLoader(raw) {
+  const s = (raw || "").trim();
+  const m = s.match(/HttpGet(?:Async)?\s*\(\s*["']([^"']+)["']/i);
+  return m ? m[1] : s;
+}
+// Build a safe double-quoted Lua string literal (escape \ and " so a stray quote
+// in the input can't break the pasted line — the bug Denis hit).
+function luaStr(s) {
+  return '"' + String(s).replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/[\r\n]+/g, " ") + '"';
+}
 function setSource(mode) {
   srcMode = mode;
   document.querySelectorAll("#srcmode button").forEach((b) => {
@@ -467,7 +481,7 @@ function setStopButton(back) {
 async function runJob(cmd) {
   const seq = ++runSeq;
   const example = cmd === "run_example";
-  const loader = $("in-url").value.trim();
+  const loader = normalizeLoader($("in-url").value);
   const key = $("in-key").value.trim();
   const hwid = $("in-hwid").value.trim();
   const place = parseInt($("in-id").value.trim() || "0", 10) || 0;
@@ -489,11 +503,11 @@ async function runJob(cmd) {
     pasteWrap.hidden = true;
   } else {
     let line = "";
-    if (key) line += `getgenv().script_key="${key}"; `;
-    if (hwid) line += `getgenv().script_hwid="${hwid}"; `;
+    if (key) line += `getgenv().script_key=${luaStr(key)}; `;
+    if (hwid) line += `getgenv().script_hwid=${luaStr(hwid)}; `;
     // the loader URL rides in the paste (not a secret), so kll_capture.luau is the
     // SAME file for everyone — no per-target baking needed to read it.
-    if (loader) line += `getgenv().KLL_LOADER="${loader}"; `;
+    if (loader) line += `getgenv().KLL_LOADER=${luaStr(loader)}; `;
     line += `loadstring(readfile("kll_capture.luau"))()`;
     $("run-cmd").textContent = line;
     pasteWrap.hidden = false;
