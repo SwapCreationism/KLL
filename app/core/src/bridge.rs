@@ -13,6 +13,8 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -168,6 +170,40 @@ pub fn bundle(place_id: u64, caps: &[(String, Vec<u8>)]) -> String {
     serde_json::json!({ "place_id": place_id, "captures": items }).to_string()
 }
 
+/// One press of Capture or Retry.
+#[derive(Clone, Debug, Default)]
+pub struct Run {
+    /// Collect what is in the workspace already: the user pasted, then pressed Retry.
+    pub resume: bool,
+    id: u64,
+    latest: Arc<AtomicU64>,
+}
+
+impl Run {
+    fn is_latest(&self) -> bool {
+        self.latest.load(Ordering::Relaxed) == self.id
+    }
+}
+
+/// The runs of this app session. The workspace is one shared folder, so its capture files
+/// belong to the newest run only.
+#[derive(Debug, Default)]
+pub struct Runs {
+    latest: Arc<AtomicU64>,
+    armed: Option<String>,
+}
+
+impl Runs {
+    /// Start a run for `target`. A retry resumes only when the run before it was for the same
+    /// loader: that run cleared the workspace, so any files there now are its own.
+    pub fn start(&mut self, target: &str, retry: bool) -> Run {
+        let resume = retry && self.armed.as_deref() == Some(target);
+        self.armed = Some(target.to_string());
+        let id = self.latest.fetch_add(1, Ordering::Relaxed) + 1;
+        Run { resume, id, latest: self.latest.clone() }
+    }
+}
+
 /// The real local driver. Holds a discovered install, the SERVER-SUPPLIED harness,
 /// a harness file name, and a poll budget. `capture` drops the harness and waits
 /// for the run's output (the attach/run itself is user-driven).
@@ -177,6 +213,7 @@ pub struct LocalPotassium {
     pub harness_name: String,
     pub poll_timeout: Duration,
     pub poll_interval: Duration,
+    pub run: Run,
 }
 
 impl LocalPotassium {
@@ -187,7 +224,21 @@ impl LocalPotassium {
             harness_name: "kll_capture.luau".into(),
             poll_timeout: Duration::from_secs(90),
             poll_interval: Duration::from_millis(500),
+            run: Run::default(),
         }
+    }
+
+    /// Arm the harness and, for a new run, clear what an earlier run left in the workspace.
+    /// Call it before the user is told to paste: from then on the files are theirs.
+    pub fn prepare(&self) -> Result<(), String> {
+        if !self.run.is_latest() {
+            return Err("a newer capture took over".into());
+        }
+        self.arm()?;
+        if !self.run.resume {
+            clear_stale_captures(&self.install.workspace);
+        }
+        Ok(())
     }
 
     /// Put the harness in Potassium's workspace (creating the folder if missing) so
@@ -213,20 +264,24 @@ impl LocalPotassium {
 
 impl PotassiumBridge for LocalPotassium {
     fn capture(&self, _script_ref: &str, place_id: u64) -> Result<Capture, String> {
-        // Ensure the harness is on disk first (idempotent; kept in place afterwards).
-        self.arm()?;
-        // a previous run's output must NOT count as this run's — clear it first,
-        // or a stale exec_capture_done.json returns an instant (false) success.
-        clear_stale_captures(&self.install.workspace);
+        // a previous run's output must NOT count as this run's, or a stale
+        // exec_capture_done.json returns an instant (false) success
+        self.prepare()?;
 
         let deadline = Instant::now() + self.poll_timeout;
         loop {
+            if !self.run.is_latest() {
+                return Err("a newer capture took over".into());
+            }
             let (done, caps) = collect_captures(&self.install.workspace);
             if done && !caps.is_empty() {
                 let body = bundle(place_id, &caps);
                 // tidy the capture output; LEAVE the harness so a re-run still works
                 clear_stale_captures(&self.install.workspace);
                 return Ok(Capture { id: format!("cap-{place_id}"), body, place_id });
+            }
+            if Instant::now() >= deadline && done {
+                return Err("the line ran in the game, but it recorded nothing: the loader made no request KLL could read. Look for a [kll] line in Potassium's console, then paste the line again and Retry".into());
             }
             if Instant::now() >= deadline {
                 // Do NOT delete the harness — a late paste must still resolve and
@@ -397,5 +452,58 @@ mod tests {
         // stale files are gone
         let (done, caps) = collect_captures(&ws);
         assert!(!done && caps.is_empty());
+    }
+
+    fn quick(base: &Path) -> LocalPotassium {
+        let mut d = LocalPotassium::new(Install::from_data_dir(base).unwrap(), "-- harness".into());
+        d.poll_timeout = Duration::from_millis(40);
+        d.poll_interval = Duration::from_millis(5);
+        d
+    }
+
+    #[test]
+    fn retry_collects_a_capture_pasted_before_it() {
+        let base = tmp();
+        let ws = base.join("workspace");
+        // "paste the line, then press Retry": the harness has finished by then
+        fs::write(ws.join("exec_capture_01.json"), b"{\"source\":\"mine\"}").unwrap();
+        fs::write(ws.join("exec_capture_done.json"), b"{\"count\":1}").unwrap();
+        let mut d = quick(&base);
+        d.run.resume = true;
+        assert!(d.capture("t", 1).unwrap().body.contains("mine"));
+    }
+
+    #[test]
+    fn only_a_retry_of_the_armed_loader_resumes() {
+        let mut runs = Runs::default();
+        assert!(!runs.start("a", true).resume, "nothing armed yet: the files are another run's");
+        assert!(runs.start("a", true).resume);
+        assert!(!runs.start("a", false).resume, "Capture starts over");
+        assert!(!runs.start("b", true).resume, "another loader's files");
+    }
+
+    #[test]
+    fn an_older_run_leaves_the_files_to_the_newer_one() {
+        let base = tmp();
+        let ws = base.join("workspace");
+        let mut runs = Runs::default();
+        let mut old = quick(&base);
+        old.poll_timeout = Duration::from_secs(5);
+        old.run = runs.start("a", false);
+        runs.start("a", false); // Stop, then Capture again: the first is still polling
+        fs::write(ws.join("exec_capture_01.json"), b"{\"source\":\"new\"}").unwrap();
+        fs::write(ws.join("exec_capture_done.json"), b"{\"count\":1}").unwrap();
+        assert!(old.capture("t", 1).unwrap_err().contains("newer"));
+        assert_eq!(collect_captures(&ws).1.len(), 1);
+    }
+
+    #[test]
+    fn a_harness_that_recorded_nothing_is_named_as_the_reason() {
+        let base = tmp();
+        fs::write(base.join("workspace/exec_capture_done.json"), b"{\"count\":0}").unwrap();
+        let mut d = quick(&base);
+        d.run.resume = true;
+        let err = d.capture("t", 1).unwrap_err();
+        assert!(err.contains("ran") && err.contains("recorded nothing"), "got: {err}");
     }
 }

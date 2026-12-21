@@ -4,7 +4,7 @@
 //! (token from the OS keychain), else the dev mock.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use kll_core::bridge::{default_data_dirs, discover, discover_lenient, LocalPotassium, PotassiumBridge};
+use kll_core::bridge::{default_data_dirs, discover, discover_lenient, LocalPotassium, PotassiumBridge, Runs};
 use kll_core::lifter::{Lifter, MockLifter};
 use kll_core::net::{load_ll_token, GithubFishstrapInstaller, LuaulifterClient};
 use kll_core::permissions::Tier;
@@ -14,17 +14,20 @@ use kll_core::prereqs::{check, FishstrapInstaller, Presence};
 
 mod store;
 
+static RUNS: std::sync::Mutex<Option<Runs>> = std::sync::Mutex::new(None);
+
 #[tauri::command]
 async fn capture(
     target: String,
     place: Option<u64>,
     key: Option<String>,
     hwid: Option<String>,
+    retry: Option<bool>,
 ) -> Result<serde_json::Value, String> {
     // The pipeline blocks (fetch harness, poll Potassium up to 90 s, upload, poll
     // the lift). Run it OFF the UI thread, or Tauri runs a sync command on the main
     // thread and the window goes "not responding" for the whole wait.
-    tauri::async_runtime::spawn_blocking(move || capture_blocking(target, place, key, hwid))
+    tauri::async_runtime::spawn_blocking(move || capture_blocking(target, place, key, hwid, retry.unwrap_or(false)))
         .await
         .map_err(|e| format!("capture task failed: {e}"))?
 }
@@ -42,6 +45,7 @@ fn capture_blocking(
     place: Option<u64>,
     key: Option<String>,
     hwid: Option<String>,
+    retry: bool,
 ) -> Result<serde_json::Value, String> {
     let prescreen = |_s: &str| Prescreen { lifted: false, gated: true };
     // Real luaulifter client by default (base = luaulifter.com unless KLL_LL_BASE
@@ -90,7 +94,7 @@ fn capture_blocking(
         };
         return serde_json::to_value(o).map_err(|e| e.to_string());
     }
-    let bridge = match discover_lenient(&default_data_dirs()) {
+    let mut bridge = match discover_lenient(&default_data_dirs()) {
         Some(inst) => LocalPotassium::new(inst, harness.clone()),
         None => {
             let o = Outcome::Blocked {
@@ -101,8 +105,14 @@ fn capture_blocking(
     };
     // Arm up front: drop kll_capture.luau into Potassium's workspace NOW (creating
     // the workspace folder if a fresh install lacks it), before the gate below, so
-    // the paste line the UI already shows always has a file to read.
-    if let Err(e) = bridge.arm() {
+    // the paste line the UI already shows always has a file to read. A new run also clears
+    // the workspace here, so a capture pasted from now on is still there for Retry.
+    bridge.run = RUNS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(Runs::default)
+        .start(&target, retry);
+    if let Err(e) = bridge.prepare() {
         let o = Outcome::Error { message: format!("could not arm capture: {e}") };
         return serde_json::to_value(o).map_err(|e| e.to_string());
     }

@@ -7,7 +7,7 @@
 //   install_fishstrap()               -> String  (install path)
 //   launch_roblox({ place })          -> String
 //   launch_potassium()                -> String
-//   capture({ target, place, key, hwid }) -> Outcome
+//   capture({ target, place, key, hwid, retry }) -> Outcome
 //   run_example()                     -> Outcome
 //   Outcome = { status: "lifted"|"lifted_in_sandbox"|"inconclusive"|"blocked"|"error", tier?, result?: { summary, source }, message? }
 //           | { status: "blocked" | "error", message }
@@ -393,6 +393,16 @@ function normalizeLoader(raw) {
 function luaStr(s) {
   return '"' + String(s).replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/[\r\n]+/g, " ") + '"';
 }
+// The one line the user pastes. The key stays in memory (getgenv), never a file, and the
+// loader URL rides along, so kll_capture.luau is the SAME file for everyone. getgenv lasts
+// as long as the game does: a blank field must clear what an earlier paste set, or the old
+// HWID override stays on. Blank HWID = Potassium's own gethwid() is used.
+function pasteLine({ loader, key, hwid }) {
+  return `getgenv().script_key=${key ? luaStr(key) : "nil"}; `
+    + `getgenv().script_hwid=${hwid ? luaStr(hwid) : "nil"}; `
+    + (loader ? `getgenv().KLL_LOADER=${luaStr(loader)}; ` : "")
+    + `loadstring(readfile("kll_capture.luau"))()`;
+}
 function setSource(mode) {
   srcMode = mode;
   document.querySelectorAll("#srcmode button").forEach((b) => {
@@ -478,7 +488,8 @@ function setStopButton(back) {
   btn.classList.toggle("back", back);
   btn.querySelector(".btn-label").textContent = back ? "Back" : "Stop";
 }
-async function runJob(cmd) {
+// `retry`: collect a capture the user already pasted for, instead of starting over.
+async function runJob(cmd, retry = false) {
   const seq = ++runSeq;
   const example = cmd === "run_example";
   const loader = normalizeLoader($("in-url").value);
@@ -496,20 +507,11 @@ async function runJob(cmd) {
       ? (pickedFileName ? "File · " + pickedFileName : "File · none chosen")
       : (loader ? "Loader · " + loader : "Loader · empty");
 
-  // One-paste trigger: the key stays in memory (getgenv), never a file. The
-  // backend bakes the loader URL into kll_capture.luau; this line just runs it.
   const pasteWrap = $("paste-cmd");
   if (example || srcMode === "file") {
     pasteWrap.hidden = true;
   } else {
-    let line = "";
-    if (key) line += `getgenv().script_key=${luaStr(key)}; `;
-    // HWID: only an explicit override. Blank = Potassium's own gethwid() is used.
-    if (hwid) line += `getgenv().script_hwid=${luaStr(hwid)}; `;
-    // the loader URL rides in the paste (not a secret), so kll_capture.luau is the
-    // SAME file for everyone — no per-target baking needed to read it.
-    if (loader) line += `getgenv().KLL_LOADER=${luaStr(loader)}; `;
-    line += `loadstring(readfile("kll_capture.luau"))()`;
+    const line = pasteLine({ loader, key, hwid });
     $("run-cmd").textContent = line;
     if (hwid) $("run-note").textContent =
       "HWID override is on. If the loader rejects this run, clear Advanced → HWID override and try again.";
@@ -533,7 +535,7 @@ async function runJob(cmd) {
 
   let outcome;
   try {
-    outcome = await invoke(cmd, example ? {} : { target: loader, place, key, hwid });
+    outcome = await invoke(cmd, example ? {} : { target: loader, place, key, hwid, retry });
   } catch (e) {
     if (seq !== runSeq) return;
     runLive = false;
@@ -1293,7 +1295,7 @@ $("btn-stop").addEventListener("click", () => {
 });
 $("btn-new").addEventListener("click", () => show("input"));
 $("btn-copy").addEventListener("click", copyOutput);
-$("btn-retry").addEventListener("click", () => runJob("capture"));
+$("btn-retry").addEventListener("click", () => runJob("capture", true));
 $("btn-launch-roblox").addEventListener("click", async () => {
   try { await invoke("launch_roblox", { place: parseInt($("in-id").value.trim() || "0", 10) || 0 }); toast("Launching Roblox…", "success"); }
   catch (e) { toast("Launch failed: " + errText(e), "error"); }
