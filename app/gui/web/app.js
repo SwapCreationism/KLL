@@ -244,8 +244,13 @@ async function mockInvoke(cmd, args) {
       await sleep(900);
       return mockKnob("update")
         ? { available: true, current: MOCK_VERSION, version: "1.5.0",
+            url: "https://github.com/SwapCreationism/KLL/releases/latest/download/KLL.exe",
+            sha256: "0".repeat(64),
             notes: ["Faster uploads on slow connections", "Search in History", "Fixes for the File pane"] }
         : { available: false, current: MOCK_VERSION };
+    case "install_update":
+      await sleep(1500);
+      throw new Error("Mock preview — the real app verifies the download and restarts here.");
 
     default:
       throw new Error("unknown command: " + cmd);
@@ -962,6 +967,19 @@ async function checkUpdate() {
       det.append(sum, ul);
       body.append(det);
     }
+    if (r.url && r.sha256) {
+      const inst = document.createElement("button");
+      inst.className = "btn filled";
+      inst.style.marginTop = "10px";
+      inst.textContent = "Install " + (r.version ? "v" + r.version : "update");
+      inst.addEventListener("click", async () => {
+        inst.disabled = true;
+        inst.textContent = "Installing… the app will restart";
+        try { await invoke("install_update", { url: r.url, sha256: r.sha256 }); }
+        catch (e) { inst.disabled = false; inst.textContent = "Retry install"; toast("Update failed: " + errText(e), "error"); }
+      });
+      body.append(inst);
+    }
   } else {
     out.className = "about-result";
     head.textContent = "You're on the latest version";
@@ -969,6 +987,22 @@ async function checkUpdate() {
   }
   out.replaceChildren(icon(ic), body);
   out.hidden = false;
+}
+
+// Auto-update on launch: check, and if a newer build is published, show a notice
+// and install it (the native side verifies the SHA-256, swaps the exe, relaunches
+// — so a successful install never returns here; the app restarts). Never blocks
+// startup: any failure just leaves the current build running.
+async function autoUpdate() {
+  let r;
+  try { r = await invoke("check_update"); } catch { return; }
+  if (!r || !r.available || !r.url || !r.sha256) return;
+  toast("Updating KLL to " + (r.version || "the latest version") + "… the app will restart.", "default", 60000);
+  try {
+    await invoke("install_update", { url: r.url, sha256: r.sha256 });
+  } catch (e) {
+    toast("Update failed: " + errText(e) + ". Keeping the current version.", "warning");
+  }
 }
 
 // ---- first-run onboarding -----------------------------------------------------
@@ -1126,6 +1160,8 @@ async function boot() {
   if (rest > 0) await sleep(rest);
   const onboarded = await Promise.race([onboardedP, sleep(1000).then(() => true)]);
   leaveSplash(!onboarded);
+  // Check for a newer build and auto-install it (non-blocking; never gates startup).
+  autoUpdate();
 }
 function leaveSplash(needsIntro) {
   const splash = $("screen-splash");

@@ -376,13 +376,78 @@ fn app_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
 }
 
+/// The repo whose GitHub releases are the source of truth for updates. The check
+/// is VERSION-based, so every shipped build must bump the version + cut a tag.
+const KLL_REPO: &str = "SwapCreationism/KLL";
+
 #[tauri::command]
 fn check_update() -> serde_json::Value {
-    // No update server yet — always report current (the frontend shows "up to date").
-    serde_json::json!({ "available": false, "current": env!("CARGO_PKG_VERSION") })
+    let current = env!("CARGO_PKG_VERSION");
+    match kll_core::update::fetch_latest(KLL_REPO) {
+        Ok(rel) => serde_json::json!({
+            "available": kll_core::update::is_newer(current, &rel.version),
+            "current": current,
+            "version": rel.version,
+            "url": rel.download_url,
+            "sha256": rel.sha256,
+            "notes": rel.notes.map(|n| vec![n]).unwrap_or_default(),
+        }),
+        // Never block startup on a failed check — just report "up to date".
+        Err(e) => serde_json::json!({ "available": false, "current": current, "error": e }),
+    }
+}
+
+/// Download the newest build, verify its SHA-256, replace THIS exe, and relaunch.
+/// On success the process exits (relaunched), so the promise never resolves — the
+/// UI shows "updating…" and the app restarts. Errors (download/verify/swap) return
+/// so the UI can show them and keep running the current build.
+#[tauri::command]
+async fn install_update(url: String, sha256: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || install_update_blocking(url, sha256))
+        .await
+        .map_err(|e| format!("update task failed: {e}"))?
+}
+
+fn install_update_blocking(url: String, sha256: String) -> Result<(), String> {
+    let cur = std::env::current_exe().map_err(|e| format!("current_exe: {e}"))?;
+    let dir = cur
+        .parent()
+        .ok_or_else(|| "cannot find the app directory".to_string())?;
+    // Verify BEFORE we touch anything on disk — bytes that fail the hash are dropped.
+    let bytes = kll_core::update::download_verified(&url, &sha256)?;
+    let tmp = dir.join("KLL.new.exe");
+    std::fs::write(&tmp, &bytes).map_err(|e| format!("could not write the new build: {e}"))?;
+    // Windows allows renaming a RUNNING exe (not overwriting it): move self aside,
+    // move the verified build into place. Rollback if the second step fails.
+    let old = dir.join(format!("KLL.old-{}.exe", env!("CARGO_PKG_VERSION")));
+    let _ = std::fs::remove_file(&old);
+    std::fs::rename(&cur, &old).map_err(|e| format!("could not set the old build aside: {e}"))?;
+    if let Err(e) = std::fs::rename(&tmp, &cur) {
+        let _ = std::fs::rename(&old, &cur); // put the running exe back
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("could not install the new build: {e}"));
+    }
+    // relaunch the freshly-installed exe, then exit this (old) process
+    let _ = std::process::Command::new(&cur).spawn();
+    std::process::exit(0);
+}
+
+/// On startup, delete any `KLL.old-*.exe` a previous self-update left behind.
+fn cleanup_old_builds() {
+    let Ok(cur) = std::env::current_exe() else { return };
+    let Some(dir) = cur.parent() else { return };
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for e in rd.flatten() {
+            let n = e.file_name().to_string_lossy().into_owned();
+            if n.starts_with("KLL.old-") && n.ends_with(".exe") {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
 }
 
 fn main() {
+    cleanup_old_builds();
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             capture,
@@ -401,7 +466,8 @@ fn main() {
             clear_history,
             save_output,
             app_version,
-            check_update
+            check_update,
+            install_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running KLL");
