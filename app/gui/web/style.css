@@ -381,6 +381,23 @@ h2 {
   color: var(--faint);
 }
 
+/* ---- input: advanced disclosure (HWID override) --------------------------- */
+.advanced { margin: 0 0 16px; }
+.advanced > summary {
+  display: flex; align-items: center; gap: 4px;
+  width: max-content; padding: 2px 6px 2px 2px; margin: 0 0 8px;
+  list-style: none; cursor: pointer; border-radius: 4px;
+  font: 500 12px/16px var(--font); letter-spacing: 0.4px; color: var(--muted);
+}
+.advanced > summary::-webkit-details-marker { display: none; }
+.advanced > summary:hover { color: var(--on-surface); }
+.advanced > summary:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.advanced .adv-chev { width: 18px; height: 18px; fill: currentColor; transition: transform var(--t) var(--ease); }
+.advanced[open] .adv-chev { transform: rotate(90deg); }
+.advanced .field { margin-bottom: 0; }
+.field.overriding .field-box { border-color: rgba(var(--warn-rgb), .7); }
+.field.overriding .field-label, .field.overriding .helper { color: var(--warn); }
+
 /* ---- input: drop zone ------------------------------------------------------ */
 .drop {
   position: relative;

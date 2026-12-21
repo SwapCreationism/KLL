@@ -194,11 +194,16 @@
             <input id="in-key" type="text" placeholder="script_key" autocomplete="off" spellcheck="false" /></label>
           <span class="helper">Held in memory and scrubbed from the capture — never written to disk.</span>
         </div>
-        <div class="field">
-          <label class="field-box" for="in-hwid"><span class="field-label">HWID <span class="opt">optional</span></span>
-            <input id="in-hwid" type="text" placeholder="from gethwid()" autocomplete="off" spellcheck="false" /></label>
-          <span class="helper">Only if the loader checks HWID.</span>
-        </div>
+        <!-- HWID override: collapsed + blank by default. Potassium already reports the
+             real HWID; a filled value REPLACES it, and any typo = silent PolSec reject. -->
+        <details class="advanced" id="adv-hwid">
+          <summary><svg class="ic adv-chev"><use href="#i-chevron"/></svg>Advanced</summary>
+          <div class="field">
+            <label class="field-box" for="in-hwid"><span class="field-label">HWID override <span class="opt">leave blank</span></span>
+              <input id="in-hwid" type="text" placeholder="blank = Potassium's real HWID" autocomplete="off" spellcheck="false" /></label>
+            <span class="helper" id="hwid-helper">Leave this empty. Potassium already sends your real HWID. Anything typed here replaces it, and if it isn't an exact match for your registration the loader rejects the run without saying why.</span>
+          </div>
+        </details>
       </div>
 
       <label class="drop" id="pane-file" hidden>
@@ -305,7 +310,7 @@
         <ol class="howto">
           <li><b>Launch Roblox into your game.</b> Use <b>Launch Roblox</b> below, or open Fishstrap and join the game.</li>
           <li><b>Open Potassium and let it attach.</b> Use <b>Launch Potassium</b> below (menu key <code>Insert</code>).</li>
-          <li><b>Fill the loader in on the Target screen.</b> The <b>Loader URL</b>, the <b>Key</b>, and <b>HWID</b> if needed.</li>
+          <li><b>Fill the loader in on the Target screen.</b> The <b>Loader URL</b> and the <b>Key</b>. Leave <b>Advanced → HWID override</b> empty.</li>
           <li><b>Click Capture</b>, then paste the one line it gives you into Potassium's execute box and hit Execute.</li>
           <li><b>KLL finishes.</b> It scrubs your key/HWID off this box, uploads to luaulifter, and shows the lifted source here.</li>
         </ol>

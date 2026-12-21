@@ -504,12 +504,15 @@ async function runJob(cmd) {
   } else {
     let line = "";
     if (key) line += `getgenv().script_key=${luaStr(key)}; `;
+    // HWID: only an explicit override. Blank = Potassium's own gethwid() is used.
     if (hwid) line += `getgenv().script_hwid=${luaStr(hwid)}; `;
     // the loader URL rides in the paste (not a secret), so kll_capture.luau is the
     // SAME file for everyone — no per-target baking needed to read it.
     if (loader) line += `getgenv().KLL_LOADER=${luaStr(loader)}; `;
     line += `loadstring(readfile("kll_capture.luau"))()`;
     $("run-cmd").textContent = line;
+    if (hwid) $("run-note").textContent =
+      "HWID override is on. If the loader rejects this run, clear Advanced → HWID override and try again.";
     pasteWrap.hidden = false;
     try { await navigator.clipboard.writeText(line); } catch {}
   }
@@ -1243,6 +1246,10 @@ function wireRelease() {
     cancelConfirms($("sheet-settings"));
   });
   $("sheet-history").addEventListener("sheetclose", () => cancelConfirms($("sheet-history")));
+
+  // HWID override: amber while filled, so an override is never silent
+  $("in-hwid").addEventListener("input", (e) =>
+    e.target.closest(".field").classList.toggle("overriding", e.target.value.trim() !== ""));
 
   // settings
   $("set-token-toggle").addEventListener("click", () => setTokenVisible($("set-token").type === "password"));
