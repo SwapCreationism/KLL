@@ -92,6 +92,34 @@ pub fn discover(data_dirs: &[PathBuf]) -> Option<Install> {
     data_dirs.iter().find_map(|d| Install::from_data_dir(d))
 }
 
+/// Like `from_data_dir`, but accepts a Potassium data dir whose `workspace`
+/// folder does not exist YET (a fresh install that hasn't written a file — the
+/// second beta "no local Potassium bridge" report). The dir must still look like
+/// Potassium (settings.json / autoexec / workspace) so we don't adopt an
+/// unrelated folder. `arm()` / `capture()` create the workspace on first use.
+pub fn from_data_dir_lenient(data_dir: &Path) -> Option<Install> {
+    if !data_dir.is_dir() {
+        return None;
+    }
+    let looks_potassium = data_dir.join("settings.json").is_file()
+        || data_dir.join("autoexec").is_dir()
+        || data_dir.join("workspace").is_dir();
+    if !looks_potassium {
+        return None;
+    }
+    Some(Install {
+        workspace: data_dir.join("workspace"),
+        autoexec: data_dir.join("autoexec"),
+        data_dir: data_dir.to_path_buf(),
+        exe: find_exe(data_dir),
+    })
+}
+
+/// First install among the data dirs, accepting a not-yet-created workspace.
+pub fn discover_lenient(data_dirs: &[PathBuf]) -> Option<Install> {
+    data_dirs.iter().find_map(|d| from_data_dir_lenient(d))
+}
+
 /// Read the capture files the harness wrote, once the done marker is present.
 /// Returns (done?, [(name, bytes)]). Pure over the filesystem — unit-testable.
 pub fn collect_captures(workspace: &Path) -> (bool, Vec<(String, Vec<u8>)>) {
@@ -293,6 +321,33 @@ mod tests {
         // the harness must SURVIVE the timeout so a late paste still resolves and
         // Retry can collect — this is the beta "file does not exist" fix.
         assert!(ws.join("kll_capture.luau").is_file(), "harness was deleted on timeout");
+    }
+
+    #[test]
+    fn lenient_discovery_accepts_fresh_potassium_without_workspace() {
+        // a Potassium data dir with autoexec but NO workspace folder yet
+        let base = std::env::temp_dir()
+            .join(format!("kll_fresh_{}_{}", std::process::id(), line!()));
+        let _ = fs::remove_dir_all(&base);
+        let d = base.join("Potassium");
+        fs::create_dir_all(d.join("autoexec")).unwrap();
+        assert!(Install::from_data_dir(&d).is_none(), "strict must reject (no workspace)");
+        let inst = from_data_dir_lenient(&d).expect("lenient must accept a fresh install");
+        assert!(inst.workspace.ends_with("workspace"));
+        assert!(!inst.workspace.exists(), "workspace not created at discovery time");
+        // arm() then creates the workspace and writes the harness
+        let drv = LocalPotassium::new(inst, "-- h".into());
+        drv.arm().unwrap();
+        assert!(drv.install.workspace.join("kll_capture.luau").is_file());
+    }
+
+    #[test]
+    fn lenient_discovery_rejects_unrelated_dir() {
+        let base = std::env::temp_dir()
+            .join(format!("kll_unrel_{}_{}", std::process::id(), line!()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap(); // bare dir, no Potassium markers
+        assert!(from_data_dir_lenient(&base).is_none());
     }
 
     #[test]

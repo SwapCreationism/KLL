@@ -4,7 +4,7 @@
 //! (token from the OS keychain), else the dev mock.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use kll_core::bridge::{default_data_dirs, discover, LocalPotassium, PotassiumBridge};
+use kll_core::bridge::{default_data_dirs, discover, discover_lenient, LocalPotassium, PotassiumBridge};
 use kll_core::lifter::{Lifter, MockLifter};
 use kll_core::net::{load_ll_token, GithubFishstrapInstaller, LuaulifterClient};
 use kll_core::permissions::Tier;
@@ -79,20 +79,32 @@ fn capture_blocking(
     // the clipboard) into Potassium's execute box to run it. Potassium autoexec is
     // unreliable on this build, so a single paste is the trigger. The key rides in
     // that paste (sets getgenv().script_key in memory), never a file.
-    let bridge: Option<LocalPotassium> = match discover(&default_data_dirs()) {
-        Some(inst) if !harness.trim().is_empty() => Some(LocalPotassium::new(inst, harness.clone())),
-        _ => None,
-    };
-    // Arm up front: drop kll_capture.luau into Potassium's workspace NOW, before the
-    // gate below, so the paste line the UI already shows (and copied to the
-    // clipboard) always has a file to read. Beta hit "file does not exist" because
-    // the harness used to be written only once polling began, and removed on
-    // timeout — while the user was handed the paste line immediately.
-    if let Some(b) = &bridge {
-        if let Err(e) = b.arm() {
-            let o = Outcome::Error { message: format!("could not arm capture: {e}") };
+    // Split the two "no bridge" causes into actionable messages (beta saw one
+    // opaque "no local Potassium bridge" and couldn't tell which it was):
+    //   (1) no harness  -> token missing/invalid or server unreachable
+    //   (2) no Potassium -> install not found (now LENIENT: a fresh Potassium whose
+    //       `workspace` folder doesn't exist yet is accepted; arm() creates it).
+    if harness.trim().is_empty() {
+        let o = Outcome::Blocked {
+            message: "Couldn't get the capture harness from luaulifter — your account token is missing or invalid (set it in Settings), or the server is unreachable. Fix that, then Retry.".into(),
+        };
+        return serde_json::to_value(o).map_err(|e| e.to_string());
+    }
+    let bridge = match discover_lenient(&default_data_dirs()) {
+        Some(inst) => LocalPotassium::new(inst, harness.clone()),
+        None => {
+            let o = Outcome::Blocked {
+                message: "Potassium not found. Open Potassium at least once (so %LOCALAPPDATA%\\Potassium exists), then press Retry.".into(),
+            };
             return serde_json::to_value(o).map_err(|e| e.to_string());
         }
+    };
+    // Arm up front: drop kll_capture.luau into Potassium's workspace NOW (creating
+    // the workspace folder if a fresh install lacks it), before the gate below, so
+    // the paste line the UI already shows always has a file to read.
+    if let Err(e) = bridge.arm() {
+        let o = Outcome::Error { message: format!("could not arm capture: {e}") };
+        return serde_json::to_value(o).map_err(|e| e.to_string());
     }
     // Advisory gate, AFTER arming: nothing to capture until the game is open, but the
     // harness is already in place, so the user can paste the instant they attach.
@@ -102,7 +114,7 @@ fn capture_blocking(
         };
         return serde_json::to_value(o).map_err(|e| e.to_string());
     }
-    let bridge_ref = bridge.as_ref().map(|b| b as &dyn PotassiumBridge);
+    let bridge_ref: Option<&dyn PotassiumBridge> = Some(&bridge);
     // key/HWID scrubbed from the capture before upload — held in memory only.
     let secrets_owned: Vec<String> = [key, hwid].into_iter().flatten().collect();
     let secrets: Vec<&str> = secrets_owned.iter().map(String::as_str).collect();
