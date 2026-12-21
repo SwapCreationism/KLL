@@ -45,6 +45,51 @@ fn decide(p: &Prescreen) -> &'static str {
 /// local Potassium; `lifter` talks to luaulifter. `secrets` are known literals
 /// (the script_key/HWID) to scrub in addition to the pattern rules.
 #[allow(clippy::too_many_arguments)]
+/// Scrub a capture for upload WITHOUT breaking its JSON. The bridge hands over a
+/// JSON bundle; the secret rules must run on the decoded strings, not on the
+/// escaped text (where they would eat the `\` of a `\"` and corrupt the JSON).
+/// Every string in the document is scrubbed and gated; a non-JSON body (older
+/// bridges) is scrubbed as plain text.
+fn scrub_capture(body: &str, secrets: &[&str]) -> Result<String, String> {
+    fn walk(v: &mut serde_json::Value, secrets: &[&str]) -> Result<(), String> {
+        match v {
+            serde_json::Value::String(s) => {
+                let (clean, _) = crate::scrub::scrub(s, secrets);
+                assert_clean(&clean, secrets)?;
+                *s = clean;
+            }
+            serde_json::Value::Array(a) => {
+                for x in a {
+                    walk(x, secrets)?;
+                }
+            }
+            serde_json::Value::Object(o) => {
+                for x in o.values_mut() {
+                    walk(x, secrets)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+    match serde_json::from_str::<serde_json::Value>(body) {
+        Ok(mut v) => {
+            walk(&mut v, secrets)?;
+            let out = v.to_string();
+            // belt and braces: no caller literal may survive in the final bytes
+            if secrets.iter().any(|l| !l.is_empty() && out.contains(*l)) {
+                return Err("refusing to release: a known secret is still present".into());
+            }
+            Ok(out)
+        }
+        Err(_) => {
+            let (clean, _) = crate::scrub::scrub(body, secrets);
+            assert_clean(&clean, secrets)?;
+            Ok(clean)
+        }
+    }
+}
+
 pub fn run(
     sample_ref: &str,
     place_id: u64,
@@ -85,10 +130,10 @@ pub fn run(
     // key/HWID literals + secret-shaped values out of the capture and upload the
     // SCRUBBED body — the lift works on the obfuscated stage, which never needs the
     // key value. Defense in depth: assert the result is clean before it leaves.
-    let (clean_body, _hits) = crate::scrub::scrub(&cap.body, secrets);
-    if let Err(e) = assert_clean(&clean_body, secrets) {
-        return Ok(Outcome::Error { message: e });
-    }
+    let clean_body = match scrub_capture(&cap.body, secrets) {
+        Ok(b) => b,
+        Err(e) => return Ok(Outcome::Error { message: e }),
+    };
 
     let lift_id = match lifter.upload(cap.place_id, &clean_body) {
         Ok(id) => id,
@@ -184,6 +229,26 @@ mod tests {
         let up = rec.uploaded.borrow();
         assert!(!up.contains(key), "the key must be scrubbed from the upload");
         assert!(up.contains("0a1b2c3d4e5f60718293a4b5c6d7e8f9"), "obfuscated hex must survive");
+    }
+
+    #[test]
+    fn scrubbed_bundle_is_still_valid_json() {
+        // Regression (tester 400 "capture is not JSON"): the labelled-secret rule ran over
+        // the JSON-escaped bundle and ate the `\` of an escaped quote (`token = \"…`),
+        // leaving a bare `"` inside a JSON string. Scrub must keep the upload parseable.
+        let lua = "local token = \"abc123secret\"\nlocal auth: \"x\"\nprint(token)";
+        let body = crate::bridge::bundle(5, &[("exec_capture_01.json".into(), lua.as_bytes().to_vec())]);
+        let b = FakeBridge { body };
+        let rec = RecordLifter { uploaded: std::cell::RefCell::new(String::new()) };
+        let out = run("s", 5, Tier::All, Tier::All, &gated, Some(&b), &rec, &[]).unwrap();
+        assert!(matches!(out, Outcome::Lifted { .. }), "got {out:?}");
+        let up = rec.uploaded.borrow();
+        let v: serde_json::Value = serde_json::from_str(&up).expect("upload must stay valid JSON");
+        let inner = v["captures"][0]["body"].as_str().unwrap();
+        assert!(!inner.contains("abc123secret"), "labelled secret must be scrubbed");
+        assert!(inner.contains("print(token)"), "the rest of the script survives");
+        assert_eq!(v["captures"][0]["name"], "exec_capture_01.json");
+        assert_eq!(v["place_id"], 5);
     }
 
     #[test]

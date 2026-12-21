@@ -39,7 +39,7 @@ impl LuaulifterClient {
         let resp = self
             .auth(ureq::get(&url).timeout(Duration::from_secs(30)))
             .call()
-            .map_err(|e| format!("harness fetch failed: {e}"))?;
+            .map_err(|e| http_err("harness fetch failed", e))?;
         resp.into_string().map_err(|e| format!("harness read failed: {e}"))
     }
 }
@@ -51,7 +51,7 @@ impl Lifter for LuaulifterClient {
         let resp = self
             .auth(ureq::post(&url).timeout(Duration::from_secs(60)))
             .send_json(payload)
-            .map_err(|e| format!("upload failed: {e}"))?;
+            .map_err(|e| http_err("rejected by luaulifter", e))?;
         let body = resp.into_string().map_err(|e| e.to_string())?;
         parse_lift_id(&body)
     }
@@ -61,9 +61,35 @@ impl Lifter for LuaulifterClient {
         let resp = self
             .auth(ureq::get(&url).timeout(Duration::from_secs(30)))
             .call()
-            .map_err(|e| format!("poll failed: {e}"))?;
+            .map_err(|e| http_err("poll failed", e))?;
         let body = resp.into_string().map_err(|e| e.to_string())?;
         parse_lift_response(&body)
+    }
+}
+
+/// An HTTP failure with the server's own reason: luaulifter answers errors as
+/// `{"error": "..."}`, and a bare "status code 400" tells the user nothing.
+fn http_err(what: &str, e: ureq::Error) -> String {
+    match e {
+        ureq::Error::Status(code, resp) => describe_status(what, code, &resp.into_string().unwrap_or_default()),
+        other => format!("{what}: {other}"),
+    }
+}
+
+/// Pure: "<what> (HTTP <code>): <server reason>".
+pub fn describe_status(what: &str, code: u16, body: &str) -> String {
+    let reason = serde_json::from_str::<serde_json::Value>(body)
+        .ok()
+        .and_then(|v| v.get("error").and_then(|x| x.as_str()).map(str::to_string))
+        .unwrap_or_else(|| body.trim().chars().take(200).collect());
+    let hint = match code {
+        401 => " (the luaulifter token in Settings is missing or wrong)",
+        _ => "",
+    };
+    if reason.is_empty() {
+        format!("{what} (HTTP {code}){hint}")
+    } else {
+        format!("{what} (HTTP {code}): {reason}{hint}")
     }
 }
 
@@ -161,6 +187,15 @@ pub fn parse_release_asset(releases_json: &str, suffix: &str) -> Option<String> 
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn status_error_carries_the_server_reason() {
+        let m = describe_status("rejected by luaulifter", 400, r#"{"error": "capture is not JSON"}"#);
+        assert_eq!(m, "rejected by luaulifter (HTTP 400): capture is not JSON");
+        let m = describe_status("harness fetch failed", 401, r#"{"error": "unauthorized"}"#);
+        assert!(m.contains("unauthorized") && m.contains("token in Settings"));
+        assert_eq!(describe_status("x", 502, ""), "x (HTTP 502)");
+    }
     use super::*;
 
     #[test]
