@@ -41,55 +41,22 @@ fn decide(p: &Prescreen) -> &'static str {
     }
 }
 
+/// Scrub a capture for upload and gate the result: a JSON capture stays JSON (`scrub`
+/// works inside its strings), and nothing that still holds a secret is returned.
+fn scrub_capture(body: &str, secrets: &[&str]) -> Result<String, String> {
+    let (clean, _) = crate::scrub::scrub(body, secrets);
+    assert_clean(&clean, secrets)?;
+    // belt and braces: no caller literal may survive in the final bytes
+    if secrets.iter().any(|l| !l.is_empty() && clean.contains(*l)) {
+        return Err("refusing to release: a known secret is still present".into());
+    }
+    Ok(clean)
+}
+
 /// Run one sample. `prescreen` is the sandbox step (injected); `bridge` drives the
 /// local Potassium; `lifter` talks to luaulifter. `secrets` are known literals
 /// (the script_key/HWID) to scrub in addition to the pattern rules.
 #[allow(clippy::too_many_arguments)]
-/// Scrub a capture for upload WITHOUT breaking its JSON. The bridge hands over a
-/// JSON bundle; the secret rules must run on the decoded strings, not on the
-/// escaped text (where they would eat the `\` of a `\"` and corrupt the JSON).
-/// Every string in the document is scrubbed and gated; a non-JSON body (older
-/// bridges) is scrubbed as plain text.
-fn scrub_capture(body: &str, secrets: &[&str]) -> Result<String, String> {
-    fn walk(v: &mut serde_json::Value, secrets: &[&str]) -> Result<(), String> {
-        match v {
-            serde_json::Value::String(s) => {
-                let (clean, _) = crate::scrub::scrub(s, secrets);
-                assert_clean(&clean, secrets)?;
-                *s = clean;
-            }
-            serde_json::Value::Array(a) => {
-                for x in a {
-                    walk(x, secrets)?;
-                }
-            }
-            serde_json::Value::Object(o) => {
-                for x in o.values_mut() {
-                    walk(x, secrets)?;
-                }
-            }
-            _ => {}
-        }
-        Ok(())
-    }
-    match serde_json::from_str::<serde_json::Value>(body) {
-        Ok(mut v) => {
-            walk(&mut v, secrets)?;
-            let out = v.to_string();
-            // belt and braces: no caller literal may survive in the final bytes
-            if secrets.iter().any(|l| !l.is_empty() && out.contains(*l)) {
-                return Err("refusing to release: a known secret is still present".into());
-            }
-            Ok(out)
-        }
-        Err(_) => {
-            let (clean, _) = crate::scrub::scrub(body, secrets);
-            assert_clean(&clean, secrets)?;
-            Ok(clean)
-        }
-    }
-}
-
 pub fn run(
     sample_ref: &str,
     place_id: u64,
@@ -284,5 +251,21 @@ mod tests {
         let b = FakeBridge { body: "{\"ok\":1}".into() };
         let out = run("s", 1, Tier::Basic, Tier::All, &gated, Some(&b), &MockLifter, &[]).unwrap();
         assert!(matches!(out, Outcome::Lifted { tier, .. } if tier == "BASIC"));
+    }
+
+    #[test]
+    fn a_harness_file_is_uploaded_whole_and_without_its_secret() {
+        // the harness writes JSON files, the bridge puts them in a JSON bundle: a script is two
+        // levels down, and the server reads both
+        let lua = "local token = \"abc123secret\"\nif token == nil then return end\nprint(token)";
+        let file = serde_json::json!({ "source": lua, "url": "https://x/v?k=AB%2BCD", "status": 200, "index": 1 }).to_string();
+        let b = FakeBridge { body: crate::bridge::bundle(5, &[("exec_capture_01.json".into(), file.into_bytes())]) };
+        let rec = RecordLifter { uploaded: std::cell::RefCell::new(String::new()) };
+        run("s", 5, Tier::All, Tier::All, &gated, Some(&b), &rec, &["AB+CD"]).unwrap();
+        let up = rec.uploaded.borrow();
+        assert!(!up.contains("abc123secret") && !up.contains("AB%2BCD"), "{up}");
+        let outer: serde_json::Value = serde_json::from_str(&up).unwrap();
+        let inner: serde_json::Value = serde_json::from_str(outer["captures"][0]["body"].as_str().unwrap()).expect("the file stays JSON");
+        assert_eq!(inner["source"], lua.replace("abc123secret", "<redacted>"));
     }
 }
