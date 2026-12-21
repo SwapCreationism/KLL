@@ -43,15 +43,6 @@ fn capture_blocking(
     key: Option<String>,
     hwid: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    // Fool-proof gate: nothing to capture unless the game is actually open. Roblox
-    // is a reliable signal (Potassium's exe name can vary, so it's advisory only —
-    // the capture itself waits for the harness and times out with guidance).
-    if !proc::roblox_running() {
-        let o = Outcome::Blocked {
-            message: "Roblox isn't running. Open the game (via Fishstrap) and attach Potassium, then try Capture again.".into(),
-        };
-        return serde_json::to_value(o).map_err(|e| e.to_string());
-    }
     let prescreen = |_s: &str| Prescreen { lifted: false, gated: true };
     // Real luaulifter client by default (base = luaulifter.com unless KLL_LL_BASE
     // overrides; token from the OS keychain; harness fetched from the server).
@@ -92,6 +83,25 @@ fn capture_blocking(
         Some(inst) if !harness.trim().is_empty() => Some(LocalPotassium::new(inst, harness.clone())),
         _ => None,
     };
+    // Arm up front: drop kll_capture.luau into Potassium's workspace NOW, before the
+    // gate below, so the paste line the UI already shows (and copied to the
+    // clipboard) always has a file to read. Beta hit "file does not exist" because
+    // the harness used to be written only once polling began, and removed on
+    // timeout — while the user was handed the paste line immediately.
+    if let Some(b) = &bridge {
+        if let Err(e) = b.arm() {
+            let o = Outcome::Error { message: format!("could not arm capture: {e}") };
+            return serde_json::to_value(o).map_err(|e| e.to_string());
+        }
+    }
+    // Advisory gate, AFTER arming: nothing to capture until the game is open, but the
+    // harness is already in place, so the user can paste the instant they attach.
+    if !proc::roblox_running() {
+        let o = Outcome::Blocked {
+            message: "The capture line is ready and copied. Open the game (via Fishstrap), attach Potassium, paste the line into its execute box, then press Retry.".into(),
+        };
+        return serde_json::to_value(o).map_err(|e| e.to_string());
+    }
     let bridge_ref = bridge.as_ref().map(|b| b as &dyn PotassiumBridge);
     // key/HWID scrubbed from the capture before upload — held in memory only.
     let secrets_owned: Vec<String> = [key, hwid].into_iter().flatten().collect();

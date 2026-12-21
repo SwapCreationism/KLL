@@ -486,6 +486,9 @@ async function runJob(cmd) {
     let line = "";
     if (key) line += `getgenv().script_key="${key}"; `;
     if (hwid) line += `getgenv().script_hwid="${hwid}"; `;
+    // the loader URL rides in the paste (not a secret), so kll_capture.luau is the
+    // SAME file for everyone — no per-target baking needed to read it.
+    if (loader) line += `getgenv().KLL_LOADER="${loader}"; `;
     line += `loadstring(readfile("kll_capture.luau"))()`;
     $("run-cmd").textContent = line;
     pasteWrap.hidden = false;

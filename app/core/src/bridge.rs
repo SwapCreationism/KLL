@@ -161,34 +161,50 @@ impl LocalPotassium {
             poll_interval: Duration::from_millis(500),
         }
     }
+
+    /// Put the harness in Potassium's workspace (creating the folder if missing) so
+    /// the pasted `loadstring(readfile("kll_capture.luau"))()` ALWAYS resolves.
+    ///
+    /// This is the fix for the beta "file does not exist" report: the file's
+    /// presence used to be tied to the 90 s poll window (written when polling began,
+    /// `remove_file`d on timeout), while the UI handed the user the paste line up
+    /// front — so a paste before the window, or after a timeout, read a file that
+    /// wasn't there. Arming is now idempotent, done before any gate, and the file is
+    /// LEFT in place (a late paste + Retry still works).
+    pub fn arm(&self) -> Result<(), String> {
+        if self.harness.trim().is_empty() {
+            return Err("no capture harness (server-supplied) available".into());
+        }
+        let ws = &self.install.workspace;
+        fs::create_dir_all(ws).map_err(|e| format!("could not create workspace: {e}"))?;
+        let hp = ws.join(&self.harness_name);
+        fs::write(&hp, &self.harness).map_err(|e| format!("could not write harness: {e}"))?;
+        Ok(())
+    }
 }
 
 impl PotassiumBridge for LocalPotassium {
     fn capture(&self, _script_ref: &str, place_id: u64) -> Result<Capture, String> {
-        if self.harness.trim().is_empty() {
-            return Err("no capture harness (server-supplied) available".into());
-        }
+        // Ensure the harness is on disk first (idempotent; kept in place afterwards).
+        self.arm()?;
         // a previous run's output must NOT count as this run's — clear it first,
         // or a stale exec_capture_done.json returns an instant (false) success.
         clear_stale_captures(&self.install.workspace);
-        // drop the server-supplied harness for the user to run on attach
-        let hp = self.install.workspace.join(&self.harness_name);
-        fs::write(&hp, &self.harness).map_err(|e| format!("could not write harness: {e}"))?;
 
         let deadline = Instant::now() + self.poll_timeout;
         loop {
             let (done, caps) = collect_captures(&self.install.workspace);
             if done && !caps.is_empty() {
-                let _ = fs::remove_file(&hp); // tidy the harness off the box
-                return Ok(Capture {
-                    id: format!("cap-{place_id}"),
-                    body: bundle(place_id, &caps),
-                    place_id,
-                });
+                let body = bundle(place_id, &caps);
+                // tidy the capture output; LEAVE the harness so a re-run still works
+                clear_stale_captures(&self.install.workspace);
+                return Ok(Capture { id: format!("cap-{place_id}"), body, place_id });
             }
             if Instant::now() >= deadline {
-                let _ = fs::remove_file(&hp);
-                return Err("no capture yet — attach Potassium and run the harness, then retry".into());
+                // Do NOT delete the harness — a late paste must still resolve and
+                // Retry must be able to collect. (Deleting it caused the beta
+                // "file does not exist".)
+                return Err("no capture yet — paste the line into Potassium's execute box and run it, then Retry".into());
             }
             std::thread::sleep(self.poll_interval);
         }
@@ -268,11 +284,36 @@ mod tests {
     fn capture_times_out_without_done() {
         let base = tmp();
         let inst = Install::from_data_dir(&base).unwrap();
+        let ws = inst.workspace.clone();
         let mut drv = LocalPotassium::new(inst, "-- harness".into());
         drv.poll_timeout = Duration::from_millis(10);
         drv.poll_interval = Duration::from_millis(5);
         let err = drv.capture("target", 1).unwrap_err();
-        assert!(err.contains("attach Potassium"));
+        assert!(err.contains("Retry"), "got: {err}");
+        // the harness must SURVIVE the timeout so a late paste still resolves and
+        // Retry can collect — this is the beta "file does not exist" fix.
+        assert!(ws.join("kll_capture.luau").is_file(), "harness was deleted on timeout");
+    }
+
+    #[test]
+    fn arm_creates_workspace_and_writes_harness() {
+        // a Potassium whose `workspace` folder does not exist yet (fresh install)
+        let base = tmp();
+        let ws = base.join("fresh_ws");
+        assert!(!ws.exists());
+        let inst = Install {
+            data_dir: base.clone(),
+            workspace: ws.clone(),
+            autoexec: base.join("autoexec"),
+            exe: None,
+        };
+        let drv = LocalPotassium::new(inst, "-- the harness body".into());
+        drv.arm().unwrap();
+        let hp = ws.join("kll_capture.luau");
+        assert!(hp.is_file(), "arm must create the workspace and write the harness");
+        assert_eq!(fs::read_to_string(&hp).unwrap(), "-- the harness body");
+        // arming again is idempotent (overwrites, no error)
+        drv.arm().unwrap();
     }
 
     #[test]
@@ -297,7 +338,7 @@ mod tests {
         drv.poll_timeout = Duration::from_millis(15);
         drv.poll_interval = Duration::from_millis(5);
         let err = drv.capture("t", 1).unwrap_err();
-        assert!(err.contains("attach Potassium"), "got: {err}");
+        assert!(err.contains("Retry"), "got: {err}");
         // stale files are gone
         let (done, caps) = collect_captures(&ws);
         assert!(!done && caps.is_empty());
