@@ -34,3 +34,11 @@ target/
 *.log
 .idea/
 .vscode/
+
+# tauri (generated / scaffold)
+app/gui/src-tauri/gen/
+app/gui/src-tauri/target/
+
+# internal scratch — not for release
+/next.md
+app/gui/redesign/

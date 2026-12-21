@@ -13,7 +13,6 @@ struct Rules {
     roblosecurity: Regex,
     lsb_hwid: Regex,
     labelled: Regex,
-    long_hex: Regex,
     jwt: Regex,
 }
 
@@ -26,7 +25,6 @@ fn rules() -> &'static Rules {
             r#"(?i)\b(script_?key|api_?key|hwid|token|secret|cookie|auth)\b\s*[=:]\s*["']?[^\s"',}]+"#,
         )
         .unwrap(),
-        long_hex: Regex::new(r"\b[A-Fa-f0-9]{32,}\b").unwrap(),
         // a real JWT (three dot-separated b64url segments); avoids flagging a bare `eyJ…`
         jwt: Regex::new(r"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+").unwrap(),
     })
@@ -49,7 +47,7 @@ pub fn scrub(input: &str, literals: &[&str]) -> (String, usize) {
             out = out.replace(*lit, "<redacted>");
         }
     }
-    for re in [&r.roblosecurity, &r.jwt, &r.lsb_hwid, &r.labelled, &r.long_hex] {
+    for re in [&r.roblosecurity, &r.jwt, &r.lsb_hwid, &r.labelled] {
         let found = re.find_iter(&out).count();
         if found > 0 {
             hits += found;

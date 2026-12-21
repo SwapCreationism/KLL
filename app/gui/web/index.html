@@ -3,82 +3,518 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="dark" />
   <title>KLL</title>
+  <link rel="icon" href="data:," /><!-- no favicon request: offline, no images -->
   <link rel="stylesheet" href="style.css" />
 </head>
-<body>
-  <!-- Event-driven only: no animation loop, nothing repaints unless the user acts,
-       so the app idles at ~0 GPU and does not cost Roblox frames. All art is
-       pre-rendered static assets (see ../../assets/RENDER_LIST.md). -->
-  <header class="bar">
-    <img class="logo" src="assets/logo.png" alt="" onerror="this.style.visibility='hidden'" />
-    <span class="title">KLL</span>
-    <span class="sub">luaulifter capture client</span>
+<body class="booting">
+  <!-- Workbench: a small desktop tool. Four screens, shown one at a time:
+       setup (dependency checks) -> input -> run (live steps) -> done (result).
+       Event-driven only: nothing repaints unless the user acts or a job runs. -->
+
+  <!-- Inline icon sprite (Material Symbols paths, 24px grid). No network. -->
+  <svg class="sprite" aria-hidden="true" focusable="false">
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="m12 4-1.41 1.41L16.17 11H4v2h12.17l-5.58 5.59L12 20l8-8z"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2z"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7a5 5 0 0 0 0 10h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM8 13h8v-2H8zm9-6h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4a5 5 0 0 0 0-10z"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8zm2 16H8v-2h8zm0-4H8v-2h8zm-3-5V3.5L18.5 9z"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM14 13v4h-4v-4H7l5-5 5 5z"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></symbol>
+    <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M11 21h-1l1-7H7.5c-.58 0-.57-.32-.38-.66.19-.34.05-.08.07-.12C8.48 10.94 10.42 7.54 13 3h1l-1 7h3.5c.49 0 .56.33.47.51l-.07.15C12.96 17.55 11 21 11 21z"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><path d="M7 7h10v10H7z"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20z"/></symbol>
+    <symbol id="i-add" viewBox="0 0 24 24"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6z"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11z"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><path d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z"/></symbol>
+    <symbol id="i-ok" viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8z"/></symbol>
+    <symbol id="i-warn" viewBox="0 0 24 24"><path d="M1 21h22L12 2zm12-3h-2v-2h2zm0-4h-2v-4h2z"/></symbol>
+    <symbol id="i-error" viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2zm0-4h-2V7h2z"/></symbol>
+    <symbol id="i-bang" viewBox="0 0 24 24"><path d="M11 5h2v9h-2zm0 12h2v2h-2z"/></symbol>
+    <!-- release features -->
+    <symbol id="i-settings" viewBox="0 0 24 24"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.488.488 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.48.48 0 0 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61zM12 15.6A3.61 3.61 0 0 1 8.4 12c0-1.98 1.62-3.6 3.6-3.6s3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></symbol>
+    <symbol id="i-history" viewBox="0 0 24 24"><path d="M13 3a9 9 0 0 0-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.954 8.954 0 0 0 13 21a9 9 0 0 0 0-18zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8z"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></symbol>
+    <symbol id="i-win-min" viewBox="0 0 24 24"><path d="M6 11.25h12v1.5H6z"/></symbol>
+    <symbol id="i-win-max" viewBox="0 0 24 24"><path d="M6 6h12v12H6zm1.5 1.5v9h9v-9z"/></symbol>
+    <symbol id="i-win-restore" viewBox="0 0 24 24"><path d="M6 9h9v9H6zm1.5 1.5v6h6v-6zM9 6h9v9h-1.5V7.5H9z"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/></symbol>
+    <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M12 7c2.76 0 5 2.24 5 5 0 .65-.13 1.26-.36 1.83l2.92 2.92c1.51-1.26 2.7-2.89 3.43-4.75-1.73-4.39-6-7.5-11-7.5-1.4 0-2.74.25-3.98.7l2.16 2.16C10.74 7.13 11.35 7 12 7zM2 4.27l2.28 2.28.46.46A11.804 11.804 0 0 0 1 12c1.73 4.39 6 7.5 11 7.5 1.55 0 3.03-.3 4.38-.84l.42.42L19.73 22 21 20.73 3.27 3zM7.53 9.8l1.55 1.55c-.05.21-.08.43-.08.65 0 1.66 1.34 3 3 3 .22 0 .44-.03.65-.08l1.55 1.55c-.67.33-1.41.53-2.2.53-2.76 0-5-2.24-5-5 0-.79.2-1.53.53-2.2zm4.31-.78 3.15 3.15.02-.16c0-1.66-1.34-3-3-3z"/></symbol>
+    <symbol id="i-save" viewBox="0 0 24 24"><path d="M17 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2V7zm-5 16c-1.66 0-3-1.34-3-3s1.34-3 3-3 3 1.34 3 3-1.34 3-3 3zm3-10H5V5h10z"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M10 6 8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></symbol>
+    <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="m19 9 1.25-2.75L23 5l-2.75-1.25L19 1l-1.25 2.75L15 5l2.75 1.25zm-7.5.5L9 4 6.5 9.5 1 12l5.5 2.5L9 20l2.5-5.5L17 12zM19 15l-1.25 2.75L15 19l2.75 1.25L19 23l1.25-2.75L23 19l-2.75-1.25z"/></symbol>
+    <symbol id="i-desktop" viewBox="0 0 24 24"><path d="M21 2H3c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h7v2H8v2h8v-2h-2v-2h7c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm0 14H3V4h18z"/></symbol>
+    <symbol id="i-touch" viewBox="0 0 24 24"><path d="M9 11.24V7.5a2.5 2.5 0 0 1 5 0v3.74c1.21-.81 2-2.18 2-3.74C16 5.01 13.99 3 11.5 3S7 5.01 7 7.5c0 1.56.79 2.93 2 3.74zm9.84 4.63-4.54-2.26c-.17-.07-.35-.11-.54-.11H13v-6c0-.83-.67-1.5-1.5-1.5S10 6.67 10 7.5v10.74l-3.43-.72c-.08-.01-.15-.03-.24-.03-.31 0-.59.13-.79.33l-.79.8 4.94 4.94c.27.27.65.44 1.06.44h6.79c.75 0 1.33-.55 1.44-1.28l.75-5.27c.01-.07.02-.14.02-.2 0-.62-.38-1.16-.91-1.38z"/></symbol>
+    <symbol id="i-update" viewBox="0 0 24 24"><path d="M21 10.12h-6.78l2.74-2.82c-2.73-2.7-7.15-2.8-9.88-.1a6.875 6.875 0 0 0 0 9.79 7.02 7.02 0 0 0 9.88 0C18.32 15.65 19 14.08 19 12.1h2c0 1.98-.88 4.55-2.64 6.29-3.51 3.48-9.21 3.48-12.72 0-3.5-3.47-3.53-9.11-.02-12.58a8.987 8.987 0 0 1 12.65 0L21 3zM12.5 8v4.25l3.5 2.08-.72 1.21L11 13V8z"/></symbol>
+    <symbol id="i-delete" viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6zM19 4h-3.5l-1-1h-5l-1 1H5v2h14z"/></symbol>
+    <symbol id="i-reset" viewBox="0 0 24 24"><path d="M12 5V2L8 6l4 4V7c3.31 0 6 2.69 6 6 0 2.97-2.17 5.43-5 5.91v2.02c3.95-.49 7-3.85 7-7.93 0-4.42-3.58-8-8-8zm-6 8c0-1.65.67-3.15 1.76-4.24L6.34 7.34A8.014 8.014 0 0 0 4 13c0 4.08 3.05 7.44 7 7.93v-2.02c-2.83-.48-5-2.94-5-5.91z"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.389 5.389 0 0 1-4.4 2.26 5.403 5.403 0 0 1-3.14-9.8c-.44-.06-.9-.1-1.36-.1z"/></symbol>
+  </svg>
+
+  <!-- Custom title bar (frameless window). The bar itself is the OS drag region;
+       its buttons are not. Brand text ignores the pointer so drags land on the bar. -->
+  <header id="app-titlebar" class="titlebar" data-tauri-drag-region>
+    <div class="tb-brand" data-tauri-drag-region><span class="mark" aria-hidden="true"></span><span class="tb-name">KLL</span></div>
+    <div class="tb-space" data-tauri-drag-region></div>
+    <div class="tb-actions" role="toolbar" aria-label="App">
+      <button id="tb-history" class="btn text icon sm" type="button" aria-label="History" title="History">
+        <svg class="ic"><use href="#i-history"/></svg>
+      </button>
+      <button id="tb-settings" class="btn text icon sm" type="button" aria-label="Settings" title="Settings (Ctrl+,)">
+        <svg class="ic"><use href="#i-settings"/></svg>
+      </button>
+    </div>
+    <span class="tb-sep" aria-hidden="true"></span>
+    <div class="win-controls" role="group" aria-label="Window">
+      <button id="win-min" class="btn text icon sm win-btn" type="button" aria-label="Minimize" title="Minimize">
+        <svg class="ic"><use href="#i-win-min"/></svg>
+      </button>
+      <button id="win-max" class="btn text icon sm win-btn" type="button" aria-label="Maximize" title="Maximize">
+        <svg class="ic ic-max"><use href="#i-win-max"/></svg><svg class="ic ic-restore"><use href="#i-win-restore"/></svg>
+      </button>
+      <button id="win-close" class="btn text icon sm win-btn win-close" type="button" aria-label="Close" title="Close">
+        <svg class="ic"><use href="#i-close"/></svg>
+      </button>
+    </div>
   </header>
 
-  <main>
+  <!-- Splash: shown once per launch while check_deps runs, then removed from the
+       DOM. Its loading bar is the only continuous animation in the app. -->
+  <div id="screen-splash" class="splash">
+    <div class="splash-card">
+      <span class="mark splash-mark" aria-hidden="true"></span>
+      <h1 class="splash-word">KLL</h1>
+      <span class="splash-bar" role="progressbar" aria-label="Loading"></span>
+      <p id="splash-status" class="splash-status" role="status" aria-live="polite">Starting…</p>
+    </div>
+  </div>
+
+  <div id="app-viewport" class="viewport">
+  <main class="shell">
+    <!-- First-run onboarding: three steps inside the shell, shown once (after the
+         splash, before Setup) and replayable from Settings. -->
+    <section id="onboard" class="onboard" hidden aria-labelledby="ob-title-0">
+      <div class="ob-top">
+        <p class="eyebrow"><span class="mark" aria-hidden="true"></span><span id="ob-count">Welcome · 1 of 3</span></p>
+        <button id="ob-skip" class="btn text sm" type="button">Skip</button>
+      </div>
+      <div class="ob-steps" aria-live="polite">
+        <div class="ob-step" data-ob-step="0">
+          <span class="ob-art" aria-hidden="true"><svg class="ic"><use href="#i-sparkle"/></svg></span>
+          <h2 id="ob-title-0">Capture it, lift it, read it</h2>
+          <p class="lede">KLL captures a protected Roblox script on your own Potassium, sends it to luaulifter to deobfuscate, and brings the readable source back.</p>
+        </div>
+        <div class="ob-step" data-ob-step="1" hidden>
+          <span class="ob-art" aria-hidden="true"><svg class="ic"><use href="#i-desktop"/></svg></span>
+          <h2 id="ob-title-1">Keep Potassium open</h2>
+          <p class="lede">KLL works alongside Potassium (your executor). Open it, attach it to your game, and leave it running. Setup checks for it before every capture.</p>
+        </div>
+        <div class="ob-step" data-ob-step="2" hidden>
+          <span class="ob-art" aria-hidden="true"><svg class="ic"><use href="#i-touch"/></svg></span>
+          <h2 id="ob-title-2">One step is yours</h2>
+          <p class="lede">After you Capture, KLL hands you one line to paste into Potassium's execute box — that's the only manual step. KLL does the rest.</p>
+        </div>
+      </div>
+      <div class="ob-foot">
+        <span class="ob-dots" id="ob-dots" aria-hidden="true"><span class="on"></span><span></span><span></span></span>
+        <button id="ob-back" class="btn text" type="button" hidden>Back</button>
+        <button id="ob-next" class="btn filled trail" type="button"><span class="btn-label">Next</span><svg class="ic"><use href="#i-arrow"/></svg></button>
+      </div>
+    </section>
+
     <!-- Screen 0: setup (runs at launch) -->
-    <section id="screen-setup" class="screen active">
-      <h2>Setup</h2>
+    <section id="screen-setup" class="screen active" aria-labelledby="h-setup">
+      <header class="screen-head">
+        <p class="eyebrow"><span class="mark" aria-hidden="true"></span>KLL</p>
+        <h2 id="h-setup">Check dependencies</h2>
+        <p class="lede">Two local components are needed before a job can run.</p>
+      </header>
+
       <ul class="checks">
-        <li id="chk-fishstrap">
-          <span class="dot"></span>
-          <span class="clabel">Fishstrap</span>
+        <li id="dep-a">
+          <span class="dot" aria-hidden="true"></span>
+          <span class="ctext">
+            <span class="clabel">Fishstrap</span>
+            <span class="cdesc">the managed Roblox bootstrapper</span>
+          </span>
           <span class="cstate">checking…</span>
-          <button id="install-fishstrap" class="secondary" hidden>Install</button>
+          <button id="install-a" class="btn tonal sm" hidden>
+            <svg class="ic"><use href="#i-download"/></svg>Install
+          </button>
         </li>
-        <li id="chk-potassium">
-          <span class="dot"></span>
-          <span class="clabel">Potassium</span>
+        <li id="dep-b">
+          <span class="dot" aria-hidden="true"></span>
+          <span class="ctext">
+            <span class="clabel">Potassium</span>
+            <span class="cdesc">your own executor — open it once</span>
+          </span>
           <span class="cstate">checking…</span>
         </li>
       </ul>
-      <p id="setup-note" class="note"></p>
-      <div class="row">
-        <button id="recheck" class="secondary">Re-check</button>
-        <button id="continue" class="primary" disabled>Continue</button>
+      <p id="setup-note" class="note" role="status"></p>
+
+      <div class="actions">
+        <button id="recheck" class="btn outlined lead">
+          <svg class="ic"><use href="#i-refresh"/></svg>Re-check
+        </button>
+        <button id="start" class="btn filled trail" disabled>
+          Continue<svg class="ic"><use href="#i-arrow"/></svg>
+        </button>
       </div>
     </section>
 
-    <!-- Screen 1: target -->
-    <section id="screen-target" class="screen">
-      <h2>Target</h2>
-      <label>Loader URL or script_key
-        <input id="target" type="text" placeholder="loader.example/loader.luau  or  a script_key" />
+    <!-- Screen 1: input -->
+    <section id="screen-input" class="screen" aria-labelledby="h-input">
+      <header class="screen-head">
+        <p class="eyebrow">New capture</p>
+        <h2 id="h-input">Target</h2>
+        <p class="lede">A loader URL and its key — or a file to lift.</p>
+      </header>
+
+      <!-- source mode: paste a value, OR pick/drop a file. Both feed the same job. -->
+      <div class="seg" id="srcmode" role="tablist" aria-label="Input source">
+        <button type="button" data-src="text" class="on" role="tab" aria-selected="true">
+          <svg class="ic seg-on"><use href="#i-check"/></svg><svg class="ic seg-off"><use href="#i-link"/></svg>Loader
+        </button>
+        <button type="button" data-src="file" role="tab" aria-selected="false">
+          <svg class="ic seg-on"><use href="#i-check"/></svg><svg class="ic seg-off"><use href="#i-file"/></svg>File
+        </button>
+      </div>
+
+      <div id="pane-text">
+        <div class="field">
+          <label class="field-box" for="in-url"><span class="field-label">Loader URL</span>
+            <input id="in-url" type="text" placeholder="loader.example/loader.luau" autocomplete="off" spellcheck="false" /></label>
+          <span class="helper">The URL your loader runs (what you loadstring).</span>
+        </div>
+        <div class="field">
+          <label class="field-box" for="in-key"><span class="field-label">Key</span>
+            <input id="in-key" type="text" placeholder="script_key" autocomplete="off" spellcheck="false" /></label>
+          <span class="helper">Held in memory and scrubbed from the capture — never written to disk.</span>
+        </div>
+        <div class="field">
+          <label class="field-box" for="in-hwid"><span class="field-label">HWID <span class="opt">optional</span></span>
+            <input id="in-hwid" type="text" placeholder="from gethwid()" autocomplete="off" spellcheck="false" /></label>
+          <span class="helper">Only if the loader checks HWID.</span>
+        </div>
+      </div>
+
+      <label class="drop" id="pane-file" hidden>
+        <input type="file" id="in-file" accept=".txt,.lua,.luau,text/plain" />
+        <span class="drop-icon" aria-hidden="true">
+          <svg class="ic ic-up"><use href="#i-upload"/></svg>
+          <svg class="ic ic-file"><use href="#i-file"/></svg>
+        </span>
+        <span class="drop-main" id="file-main">Drop a file here</span>
+        <span class="hint" id="file-info">.txt, .lua or .luau</span>
+        <span class="drop-or" aria-hidden="true">or</span>
+        <span class="btn outlined sm drop-pick" aria-hidden="true">
+          <span class="when-empty">Choose from computer</span>
+          <span class="when-ok">Choose another file</span>
+        </span>
       </label>
-      <label>Place id (optional)
-        <input id="place" type="text" inputmode="numeric" placeholder="0" />
-      </label>
-      <p class="note">Runs on your own Potassium + your own luaulifter account. The
-        capture is scrubbed on this box; nothing with a key/HWID leaves it. The lift
-        runs on the luaulifter server — this app never deobfuscates locally.</p>
-      <div class="row">
-        <button id="example" class="secondary">Try example</button>
-        <button id="go" class="primary">Capture</button>
+
+      <div class="field">
+        <label class="field-box" for="in-id">
+          <span class="field-label">Place id <span class="opt">optional</span></span>
+          <input id="in-id" type="text" inputmode="numeric" placeholder="0" autocomplete="off" />
+        </label>
+        <span class="helper">Optional — the Roblox place id.</span>
+      </div>
+
+      <p class="note">
+        <svg class="ic"><use href="#i-info"/></svg>
+        <span>Runs on your own Potassium + luaulifter account. The capture is scrubbed
+        on this box; the lift runs server-side — nothing is deobfuscated locally.</span>
+      </p>
+
+      <div class="actions">
+        <button id="btn-sample" class="btn tonal lead">
+          <svg class="ic"><use href="#i-bolt"/></svg>Try example
+        </button>
+        <button id="btn-run" class="btn filled">
+          <svg class="ic"><use href="#i-play"/></svg>Capture
+        </button>
       </div>
     </section>
 
-    <!-- Screen 2: progress -->
-    <section id="screen-progress" class="screen">
-      <h2>Capturing</h2>
+    <!-- Screen 2: run (live process) -->
+    <section id="screen-run" class="screen" aria-labelledby="h-run">
+      <header class="screen-head">
+        <p class="eyebrow" id="run-eyebrow">In progress</p>
+        <h2 id="h-run">Capturing</h2>
+        <p class="lede" id="run-subject"></p>
+      </header>
+
+      <div class="progress-meta">
+        <span id="run-count" aria-live="polite">Starting…</span>
+        <span id="run-elapsed" class="tnum">0.0 s</span>
+      </div>
+      <div class="progress" aria-hidden="true"><span id="run-bar" class="progress-fill"></span></div>
+
+      <div class="paste-cmd" id="paste-cmd" hidden>
+        <div class="paste-head">
+          <span>Paste in Potassium's execute box and hit Execute (already copied to your clipboard):</span>
+          <button id="btn-copy-cmd" class="btn text sm" type="button"><svg class="ic"><use href="#i-copy"/></svg><span class="btn-label">Copy</span></button>
+        </div>
+        <pre id="run-cmd" class="howto-code"></pre>
+      </div>
+
       <ol class="steps">
-        <li data-step="prescreen">Prescreen in sandbox</li>
-        <li data-step="capture">Capture on local Potassium</li>
-        <li data-step="scrub">Scrub secrets (0-before-release)</li>
-        <li data-step="upload">Upload to luaulifter</li>
-        <li data-step="lift">Server-side lift</li>
+        <li data-step="prescreen"><span class="sicon"><svg class="ic ic-check"><use href="#i-check"/></svg><svg class="ic ic-bang"><use href="#i-bang"/></svg></span><span class="stext"><span class="sname">Prescreen in sandbox</span><span class="smeta"></span></span></li>
+        <li data-step="capture"><span class="sicon"><svg class="ic ic-check"><use href="#i-check"/></svg><svg class="ic ic-bang"><use href="#i-bang"/></svg></span><span class="stext"><span class="sname">Capture on local Potassium</span><span class="smeta"></span></span></li>
+        <li data-step="scrub"><span class="sicon"><svg class="ic ic-check"><use href="#i-check"/></svg><svg class="ic ic-bang"><use href="#i-bang"/></svg></span><span class="stext"><span class="sname">Scrub secrets</span><span class="smeta"></span></span></li>
+        <li data-step="upload"><span class="sicon"><svg class="ic ic-check"><use href="#i-check"/></svg><svg class="ic ic-bang"><use href="#i-bang"/></svg></span><span class="stext"><span class="sname">Upload to luaulifter</span><span class="smeta"></span></span></li>
+        <li data-step="lift"><span class="sicon"><svg class="ic ic-check"><use href="#i-check"/></svg><svg class="ic ic-bang"><use href="#i-bang"/></svg></span><span class="stext"><span class="sname">Server-side lift</span><span class="smeta"></span></span></li>
       </ol>
-      <p id="progress-note" class="note"></p>
+      <p id="run-note" class="note error" role="alert"></p>
+
+      <div class="actions">
+        <button id="btn-stop" class="btn outlined">
+          <svg class="ic ic-stop"><use href="#i-stop"/></svg><svg class="ic ic-back"><use href="#i-back"/></svg><span class="btn-label">Stop</span>
+        </button>
+      </div>
     </section>
 
-    <!-- Screen 3: results -->
-    <section id="screen-results" class="screen">
-      <h2>Result</h2>
-      <div id="result-status" class="status"></div>
-      <pre id="result-source" class="source"></pre>
-      <button id="again" class="primary">New capture</button>
+    <!-- Screen 3: done (result) -->
+    <section id="screen-done" class="screen" aria-labelledby="out-title">
+      <header class="screen-head compact">
+        <p class="eyebrow" id="out-eyebrow">Result</p>
+      </header>
+
+      <div class="banner ok" id="out-banner">
+        <span class="banner-ic" aria-hidden="true">
+          <svg class="ic b-ok"><use href="#i-ok"/></svg>
+          <svg class="ic b-warn"><use href="#i-warn"/></svg>
+          <svg class="ic b-err"><use href="#i-error"/></svg>
+        </span>
+        <div class="banner-text">
+          <h2 id="out-title">Completed</h2>
+          <div id="out-status" class="status"></div>
+        </div>
+        <div class="banner-meta">
+          <span id="out-tier" class="chip"></span>
+          <span id="out-time" class="time tnum"></span>
+        </div>
+      </div>
+
+      <div class="howto-wrap" id="howto" hidden>
+        <h3 class="howto-h">What a capture needs — step by step</h3>
+        <ol class="howto">
+          <li><b>Launch Roblox into your game.</b> Use <b>Launch Roblox</b> below, or open Fishstrap and join the game.</li>
+          <li><b>Open Potassium and let it attach.</b> Use <b>Launch Potassium</b> below (menu key <code>Insert</code>).</li>
+          <li><b>Fill the loader in on the Target screen.</b> The <b>Loader URL</b>, the <b>Key</b>, and <b>HWID</b> if needed.</li>
+          <li><b>Click Capture</b>, then paste the one line it gives you into Potassium's execute box and hit Execute.</li>
+          <li><b>KLL finishes.</b> It scrubs your key/HWID off this box, uploads to luaulifter, and shows the lifted source here.</li>
+        </ol>
+      </div>
+
+      <div class="code" id="out-panel">
+        <div class="code-head">
+          <span class="code-title">Output</span>
+          <span id="out-lines" class="code-sub tnum"></span>
+          <button id="btn-copy" class="btn text sm" type="button">
+            <svg class="ic"><use href="#i-copy"/></svg><span class="btn-label">Copy</span>
+          </button>
+          <button id="btn-save" class="btn text sm" type="button">
+            <svg class="ic"><use href="#i-save"/></svg><span class="btn-label">Save</span>
+          </button>
+        </div>
+        <pre id="out-body" class="body"></pre>
+      </div>
+
+      <div class="actions">
+        <button id="btn-hist-back" class="btn text lead" type="button" hidden>
+          <svg class="ic"><use href="#i-back"/></svg>History
+        </button>
+        <button id="btn-launch-roblox" class="btn tonal" hidden><svg class="ic"><use href="#i-play"/></svg>Launch Roblox</button>
+        <button id="btn-launch-potassium" class="btn tonal" hidden><svg class="ic"><use href="#i-bolt"/></svg>Launch Potassium</button>
+        <button id="btn-retry" class="btn filled" hidden><svg class="ic"><use href="#i-refresh"/></svg>Retry</button>
+        <button id="btn-new" class="btn filled">
+          <svg class="ic"><use href="#i-add"/></svg>New capture
+        </button>
+      </div>
     </section>
   </main>
+  </div>
+
+  <!-- Settings sheet (modal side sheet over the current screen). -->
+  <div id="sheet-settings" class="sheet-layer" hidden>
+    <div class="scrim" data-sheet-close></div>
+    <section class="sheet" role="dialog" aria-modal="true" aria-labelledby="set-title">
+      <header class="sheet-head">
+        <h2 id="set-title">Settings</h2>
+        <button id="set-close" class="btn text icon" type="button" aria-label="Close settings" data-sheet-close>
+          <svg class="ic"><use href="#i-close"/></svg>
+        </button>
+      </header>
+
+      <div class="sheet-body">
+        <section class="sheet-sec" aria-labelledby="set-h-conn">
+          <h3 id="set-h-conn" class="sec-title">Connection</h3>
+          <div class="field" id="set-endpoint-field">
+            <label class="field-box" for="set-endpoint">
+              <span class="field-label">Service endpoint</span>
+              <input id="set-endpoint" type="url" placeholder="https://luaulifter.com" autocomplete="off" spellcheck="false" />
+            </label>
+            <span class="helper" id="set-endpoint-help">Leave empty to use the default.</span>
+          </div>
+          <div class="field">
+            <label class="field-box" for="set-token">
+              <span class="field-label">Access token</span>
+              <span class="field-inline">
+                <input id="set-token" type="password" placeholder="Paste your access token" autocomplete="off" spellcheck="false" aria-describedby="set-token-hint" />
+                <button id="set-token-toggle" class="btn text icon sm" type="button" aria-label="Show token" aria-pressed="false" aria-controls="set-token" title="Show token">
+                  <svg class="ic ic-show"><use href="#i-eye"/></svg><svg class="ic ic-hide"><use href="#i-eye-off"/></svg>
+                </button>
+              </span>
+            </label>
+            <span class="helper" id="set-token-hint">Not set. Stored on this device and never shown in full.</span>
+          </div>
+          <div class="test-row">
+            <button id="set-test" class="btn tonal sm" type="button">
+              <svg class="ic"><use href="#i-link"/></svg>Test connection
+            </button>
+            <span id="set-test-chip" class="chip" role="status" hidden>
+              <svg class="ic"><use href="#i-info"/></svg><span class="chip-text"></span>
+            </span>
+          </div>
+        </section>
+
+        <section class="sheet-sec" aria-labelledby="set-h-prefs">
+          <h3 id="set-h-prefs" class="sec-title">Preferences</h3>
+          <div class="set-group">
+            <label class="set-row" for="set-ontop">
+              <span class="set-text">
+                <span class="set-label">Keep window on top</span>
+                <span class="set-desc">Stay above other windows while a job runs.</span>
+              </span>
+              <span class="switch"><input id="set-ontop" type="checkbox" role="switch" /><span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span></span>
+            </label>
+            <label class="set-row" for="set-motion">
+              <span class="set-text">
+                <span class="set-label">Reduce motion</span>
+                <span class="set-desc">Turn off transitions and slides.</span>
+              </span>
+              <span class="switch"><input id="set-motion" type="checkbox" role="switch" /><span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span></span>
+            </label>
+            <div class="set-row">
+              <span class="set-icon" aria-hidden="true"><svg class="ic"><use href="#i-moon"/></svg></span>
+              <span class="set-text">
+                <span class="set-label">Theme</span>
+                <span class="set-desc">Dark. KLL is tuned for a dark, frosted look.</span>
+              </span>
+            </div>
+            <div class="set-row">
+              <span class="set-text">
+                <span class="set-label">Introduction</span>
+                <span class="set-desc">The three-step tour from your first launch.</span>
+              </span>
+              <button id="set-intro" class="btn outlined sm" type="button">Show the intro again</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="sheet-sec" aria-labelledby="set-h-about">
+          <h3 id="set-h-about" class="sec-title">About</h3>
+          <div class="set-group">
+            <div class="set-row about-row">
+              <span class="mark about-mark" aria-hidden="true"></span>
+              <span class="set-text">
+                <span class="set-label">KLL</span>
+                <span class="set-desc tnum" id="about-version">Version …</span>
+              </span>
+              <button id="about-update" class="btn tonal sm" type="button">
+                <svg class="ic"><use href="#i-update"/></svg><span class="btn-label">Check for updates</span>
+              </button>
+            </div>
+            <div id="about-update-result" class="about-result" role="status" hidden></div>
+          </div>
+          <p class="helper about-credits">Part of luaulifter. Third-party licenses ship with the app.</p>
+        </section>
+
+        <section class="sheet-sec" aria-labelledby="set-h-maint">
+          <h3 id="set-h-maint" class="sec-title">Maintenance</h3>
+          <div class="set-group">
+            <div class="set-row">
+              <span class="set-text">
+                <span class="set-label">Clear history</span>
+                <span class="set-desc">Delete every saved run result.</span>
+              </span>
+              <button id="set-clear-history" class="btn outlined danger sm" type="button">
+                <svg class="ic"><use href="#i-delete"/></svg>Clear
+              </button>
+            </div>
+            <div class="set-row">
+              <span class="set-text">
+                <span class="set-label">Reset settings</span>
+                <span class="set-desc">Restore defaults, remove the token.</span>
+              </span>
+              <button id="set-reset" class="btn text danger sm" type="button">
+                <svg class="ic"><use href="#i-reset"/></svg>Reset
+              </button>
+            </div>
+          </div>
+          <div id="set-confirm" class="confirm" role="group" aria-labelledby="set-confirm-msg" hidden>
+            <svg class="ic" aria-hidden="true"><use href="#i-warn"/></svg>
+            <span class="confirm-msg" id="set-confirm-msg"></span>
+            <span class="confirm-actions">
+              <button class="btn text sm" type="button" data-confirm="cancel">Keep</button>
+              <button class="btn filled danger sm" type="button" data-confirm="ok"><span class="btn-label">Confirm</span></button>
+            </span>
+          </div>
+        </section>
+      </div>
+
+      <footer class="sheet-foot">
+        <button id="set-cancel" class="btn text" type="button" data-sheet-close>Cancel</button>
+        <button id="set-save" class="btn filled" type="button">Save</button>
+      </footer>
+    </section>
+  </div>
+
+  <!-- History sheet: recent runs, newest first. -->
+  <div id="sheet-history" class="sheet-layer" hidden>
+    <div class="scrim" data-sheet-close></div>
+    <section class="sheet" role="dialog" aria-modal="true" aria-labelledby="hist-title" aria-describedby="hist-sub">
+      <header class="sheet-head">
+        <div class="sheet-titles">
+          <h2 id="hist-title">History</h2>
+          <p id="hist-sub" class="sheet-sub">Your last 50 runs, newest first.</p>
+        </div>
+        <button id="hist-close" class="btn text icon" type="button" aria-label="Close history" data-sheet-close>
+          <svg class="ic"><use href="#i-close"/></svg>
+        </button>
+      </header>
+      <div class="sheet-body">
+        <ul id="hist-list" class="hist-list" aria-label="Recent runs"></ul>
+        <div id="hist-empty" class="empty" hidden>
+          <span class="empty-art" aria-hidden="true"><svg class="ic"><use href="#i-history"/></svg></span>
+          <span class="empty-title">No runs yet</span>
+          <span class="empty-text" id="hist-empty-text">Finished runs show up here, so you can reopen a result later.</span>
+        </div>
+      </div>
+      <footer class="sheet-foot">
+        <div id="hist-confirm" class="confirm" role="group" aria-labelledby="hist-confirm-msg" hidden>
+          <svg class="ic" aria-hidden="true"><use href="#i-warn"/></svg>
+          <span class="confirm-msg" id="hist-confirm-msg"></span>
+          <span class="confirm-actions">
+            <button class="btn text sm" type="button" data-confirm="cancel">Keep</button>
+            <button class="btn filled danger sm" type="button" data-confirm="ok"><span class="btn-label">Confirm</span></button>
+          </span>
+        </div>
+        <button id="hist-clear" class="btn text danger lead" type="button">
+          <svg class="ic"><use href="#i-delete"/></svg>Clear history
+        </button>
+        <button class="btn outlined" type="button" data-sheet-close>Close</button>
+      </footer>
+    </section>
+  </div>
+
+  <!-- Toast stack (bottom-right). Filled by toast(message, kind). -->
+  <div id="toasts" class="toasts" role="region" aria-label="Notifications"></div>
 
   <script src="app.js"></script>
 </body>

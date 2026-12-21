@@ -12,5 +12,6 @@ pub mod bridge;
 pub mod lifter;
 pub mod pipeline;
 pub mod prereqs;
+pub mod proc;
 
 pub mod net;

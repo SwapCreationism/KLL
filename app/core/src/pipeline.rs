@@ -19,11 +19,11 @@ pub enum Outcome {
     /// Sandbox inconclusive; neither lifted nor clearly gated.
     Inconclusive,
     /// No local Potassium bridge available to escalate to.
-    Blocked(String),
+    Blocked { message: String },
     /// Captured, scrubbed, uploaded, and the server returned this lift.
     Lifted { tier: &'static str, result: LiftResult },
     /// A secret-free error (never a raw capture / never a secret).
-    Error(String),
+    Error { message: String },
 }
 
 pub struct Prescreen {
@@ -70,29 +70,36 @@ pub fn run(
     let bridge = match bridge {
         Some(b) => b,
         None => {
-            return Ok(Outcome::Blocked(
-                "no local Potassium bridge (extension point: autoexec)".into(),
-            ))
+            return Ok(Outcome::Blocked {
+                message: "no local Potassium bridge (extension point: autoexec)".into(),
+            })
         }
     };
 
     let cap = match bridge.capture(sample_ref, place_id) {
         Ok(c) => c,
-        Err(e) => return Ok(Outcome::Error(format!("capture failed: {e}"))),
+        Err(e) => return Ok(Outcome::Error { message: format!("capture failed: {e}") }),
     };
 
-    // THE GATE: nothing leaves the box with a secret in it.
-    if let Err(e) = assert_clean(&cap.body, secrets) {
-        return Ok(Outcome::Error(e));
+    // THE GATE: nothing leaves the box with a secret in it. Scrub the known
+    // key/HWID literals + secret-shaped values out of the capture and upload the
+    // SCRUBBED body — the lift works on the obfuscated stage, which never needs the
+    // key value. Defense in depth: assert the result is clean before it leaves.
+    let (clean_body, _hits) = crate::scrub::scrub(&cap.body, secrets);
+    if let Err(e) = assert_clean(&clean_body, secrets) {
+        return Ok(Outcome::Error { message: e });
     }
 
-    let lift_id = match lifter.upload(cap.place_id, &cap.body) {
+    let lift_id = match lifter.upload(cap.place_id, &clean_body) {
         Ok(id) => id,
-        Err(e) => return Ok(Outcome::Error(format!("upload failed: {e}"))),
+        Err(e) => return Ok(Outcome::Error { message: format!("upload failed: {e}") }),
     };
-    match lifter.poll(&lift_id) {
+    match lifter.lift(&lift_id) {
+        Ok(result) if result.status == "error" => {
+            Ok(Outcome::Error { message: format!("server lift failed: {}", result.summary) })
+        }
         Ok(result) => Ok(Outcome::Lifted { tier: tier.name(), result }),
-        Err(e) => Ok(Outcome::Error(format!("lift poll failed: {e}"))),
+        Err(e) => Ok(Outcome::Error { message: format!("lift poll failed: {e}") }),
     }
 }
 
@@ -129,8 +136,8 @@ mod tests {
     #[test]
     fn gated_without_bridge_is_blocked() {
         let out = run("s", 1, Tier::All, Tier::All, &gated, None, &MockLifter, &[]).unwrap();
-        matches!(out, Outcome::Blocked(_));
-        assert!(matches!(out, Outcome::Blocked(ref m) if m.contains("autoexec")));
+        matches!(out, Outcome::Blocked { .. });
+        assert!(matches!(out, Outcome::Blocked { ref message } if message.contains("autoexec")));
     }
 
     #[test]
@@ -146,18 +153,64 @@ mod tests {
         }
     }
 
+    struct RecordLifter {
+        uploaded: std::cell::RefCell<String>,
+    }
+    impl Lifter for RecordLifter {
+        fn upload(&self, _p: u64, body: &str) -> Result<String, String> {
+            *self.uploaded.borrow_mut() = body.to_string();
+            Ok("id".into())
+        }
+        fn poll(&self, _id: &str) -> Result<crate::lifter::LiftResult, String> {
+            Ok(crate::lifter::LiftResult {
+                status: "done".into(),
+                summary: "ok".into(),
+                source: Some("s".into()),
+            })
+        }
+    }
+
     #[test]
-    fn dirty_capture_is_blocked_before_upload() {
-        // capture body still carries a secret-shaped token -> assert_clean fails -> Error, no upload
-        let b = FakeBridge { body: "{\"k\":\"deadbeefdeadbeefdeadbeefdeadbeef\"}".into() };
-        let out = run("s", 1, Tier::All, Tier::All, &gated, Some(&b), &MockLifter, &[]).unwrap();
-        assert!(matches!(out, Outcome::Error(_)));
+    fn known_secret_is_scrubbed_from_the_upload() {
+        // a capture carrying the user's key is uploaded SCRUBBED (not refused), and
+        // obfuscated hex in the stage is NOT a secret — it must survive the scrub.
+        let key = "deadbeefdeadbeefdeadbeefdeadbeef";
+        let b = FakeBridge {
+            body: format!("{{\"script_key\":\"{key}\",\"stage\":\"0a1b2c3d4e5f60718293a4b5c6d7e8f9\"}}"),
+        };
+        let rec = RecordLifter { uploaded: std::cell::RefCell::new(String::new()) };
+        let out = run("s", 1, Tier::All, Tier::All, &gated, Some(&b), &rec, &[key]).unwrap();
+        assert!(matches!(out, Outcome::Lifted { .. }), "scrubbed capture should lift, got {out:?}");
+        let up = rec.uploaded.borrow();
+        assert!(!up.contains(key), "the key must be scrubbed from the upload");
+        assert!(up.contains("0a1b2c3d4e5f60718293a4b5c6d7e8f9"), "obfuscated hex must survive");
     }
 
     #[test]
     fn bridge_error_is_secret_free_outcome() {
         let out = run("s", 1, Tier::All, Tier::All, &gated, Some(&ErrBridge), &MockLifter, &[]).unwrap();
-        assert!(matches!(out, Outcome::Error(ref m) if m.contains("capture failed")));
+        assert!(matches!(out, Outcome::Error { ref message } if message.contains("capture failed")));
+    }
+
+    struct ErrLifter;
+    impl Lifter for ErrLifter {
+        fn upload(&self, _p: u64, _b: &str) -> Result<String, String> {
+            Ok("id".into())
+        }
+        fn poll(&self, _id: &str) -> Result<crate::lifter::LiftResult, String> {
+            Ok(crate::lifter::LiftResult {
+                status: "error".into(),
+                summary: "this build is not supported yet".into(),
+                source: None,
+            })
+        }
+    }
+
+    #[test]
+    fn server_side_lift_error_is_error_outcome() {
+        let b = FakeBridge { body: "{\"source\":\"clean\"}".into() };
+        let out = run("s", 1, Tier::All, Tier::All, &gated, Some(&b), &ErrLifter, &[]).unwrap();
+        assert!(matches!(out, Outcome::Error { ref message } if message.contains("server lift failed")));
     }
 
     #[test]

@@ -116,6 +116,19 @@ pub fn collect_captures(workspace: &Path) -> (bool, Vec<(String, Vec<u8>)>) {
     (done, caps)
 }
 
+/// Remove any capture output a previous run left in the workspace, so a stale
+/// `exec_capture_done.json` can't be returned as an instant (false) success.
+pub fn clear_stale_captures(workspace: &Path) {
+    if let Ok(entries) = fs::read_dir(workspace) {
+        for e in entries.flatten() {
+            let n = e.file_name().to_string_lossy().into_owned();
+            if n.starts_with("exec_capture_") && n.ends_with(".json") {
+                let _ = fs::remove_file(e.path());
+            }
+        }
+    }
+}
+
 /// Bundle the capture files into one JSON body: {"captures":[{"name","body"}...]}.
 pub fn bundle(place_id: u64, caps: &[(String, Vec<u8>)]) -> String {
     let items: Vec<serde_json::Value> = caps
@@ -155,6 +168,9 @@ impl PotassiumBridge for LocalPotassium {
         if self.harness.trim().is_empty() {
             return Err("no capture harness (server-supplied) available".into());
         }
+        // a previous run's output must NOT count as this run's — clear it first,
+        // or a stale exec_capture_done.json returns an instant (false) success.
+        clear_stale_captures(&self.install.workspace);
         // drop the server-supplied harness for the user to run on attach
         let hp = self.install.workspace.join(&self.harness_name);
         fs::write(&hp, &self.harness).map_err(|e| format!("could not write harness: {e}"))?;
@@ -226,12 +242,21 @@ mod tests {
     fn capture_bundles_after_done() {
         let base = tmp();
         let ws = base.join("workspace");
-        fs::write(ws.join("exec_capture_01.json"), b"{\"source\":\"aa\"}").unwrap();
-        fs::write(ws.join("exec_capture_02.json"), b"{\"source\":\"bb\"}").unwrap();
-        fs::write(ws.join("exec_capture_done.json"), b"{\"count\":2}").unwrap();
+        // a FRESH capture arrives during the poll (as the harness would write it),
+        // not before capture() starts — pre-existing files are stale and cleared.
+        let ws2 = ws.clone();
+        let writer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            fs::write(ws2.join("exec_capture_01.json"), b"{\"source\":\"aa\"}").unwrap();
+            fs::write(ws2.join("exec_capture_02.json"), b"{\"source\":\"bb\"}").unwrap();
+            fs::write(ws2.join("exec_capture_done.json"), b"{\"count\":2}").unwrap();
+        });
         let inst = Install::from_data_dir(&base).unwrap();
-        let drv = LocalPotassium::new(inst, "-- harness".into());
+        let mut drv = LocalPotassium::new(inst, "-- harness".into());
+        drv.poll_timeout = Duration::from_secs(3);
+        drv.poll_interval = Duration::from_millis(5);
         let cap = drv.capture("target", 42).unwrap();
+        writer.join().unwrap();
         assert_eq!(cap.place_id, 42);
         // the two capture-file bodies are bundled (inner quotes are JSON-escaped)
         assert!(cap.body.contains("aa") && cap.body.contains("bb"));
@@ -256,5 +281,25 @@ mod tests {
         let inst = Install::from_data_dir(&base).unwrap();
         let drv = LocalPotassium::new(inst, "   ".into());
         assert!(drv.capture("t", 1).is_err());
+    }
+
+    #[test]
+    fn stale_captures_do_not_count_as_a_fresh_run() {
+        // a previous run left a done marker + a capture file in the workspace
+        let base = tmp();
+        let ws = base.join("workspace");
+        fs::write(ws.join("exec_capture_done.json"), b"{\"count\":1}").unwrap();
+        fs::write(ws.join("exec_capture_01.json"), b"{\"source\":\"stale\"}").unwrap();
+        // the driver must clear them and then time out (no FRESH capture), never
+        // return the stale one as a success
+        let inst = Install::from_data_dir(&base).unwrap();
+        let mut drv = LocalPotassium::new(inst, "-- harness".into());
+        drv.poll_timeout = Duration::from_millis(15);
+        drv.poll_interval = Duration::from_millis(5);
+        let err = drv.capture("t", 1).unwrap_err();
+        assert!(err.contains("attach Potassium"), "got: {err}");
+        // stale files are gone
+        let (done, caps) = collect_captures(&ws);
+        assert!(!done && caps.is_empty());
     }
 }

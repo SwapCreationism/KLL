@@ -13,7 +13,10 @@
         "title": "KLL",
         "width": 1000,
         "height": 680,
-        "resizable": true
+        "minWidth": 560,
+        "minHeight": 520,
+        "resizable": true,
+        "decorations": false
       }
     ],
     "security": {

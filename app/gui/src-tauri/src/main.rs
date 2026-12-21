@@ -8,26 +8,94 @@ use kll_core::bridge::{default_data_dirs, discover, LocalPotassium, PotassiumBri
 use kll_core::lifter::{Lifter, MockLifter};
 use kll_core::net::{load_ll_token, GithubFishstrapInstaller, LuaulifterClient};
 use kll_core::permissions::Tier;
-use kll_core::pipeline::{run, Prescreen};
+use kll_core::pipeline::{run, Outcome, Prescreen};
+use kll_core::proc;
 use kll_core::prereqs::{check, FishstrapInstaller, Presence};
 
+mod store;
+
 #[tauri::command]
-fn capture(target: String, place: Option<u64>) -> Result<serde_json::Value, String> {
+async fn capture(
+    target: String,
+    place: Option<u64>,
+    key: Option<String>,
+    hwid: Option<String>,
+) -> Result<serde_json::Value, String> {
+    // The pipeline blocks (fetch harness, poll Potassium up to 90 s, upload, poll
+    // the lift). Run it OFF the UI thread, or Tauri runs a sync command on the main
+    // thread and the window goes "not responding" for the whole wait.
+    tauri::async_runtime::spawn_blocking(move || capture_blocking(target, place, key, hwid))
+        .await
+        .map_err(|e| format!("capture task failed: {e}"))?
+}
+
+/// The luaulifter API token from a local config file (%LOCALAPPDATA%\kll\ll_token.txt
+/// on Windows, ~/.config/kll/ll_token.txt elsewhere). Fallback when the keychain
+/// and env var aren't reachable.
+fn read_token_file() -> Option<String> {
+    // Same file Settings writes (%LOCALAPPDATA%\kll\ll_token.txt) — one source of truth.
+    store::load_token()
+}
+
+fn capture_blocking(
+    target: String,
+    place: Option<u64>,
+    key: Option<String>,
+    hwid: Option<String>,
+) -> Result<serde_json::Value, String> {
+    // Fool-proof gate: nothing to capture unless the game is actually open. Roblox
+    // is a reliable signal (Potassium's exe name can vary, so it's advisory only —
+    // the capture itself waits for the harness and times out with guidance).
+    if !proc::roblox_running() {
+        let o = Outcome::Blocked {
+            message: "Roblox isn't running. Open the game (via Fishstrap) and attach Potassium, then try Capture again.".into(),
+        };
+        return serde_json::to_value(o).map_err(|e| e.to_string());
+    }
     let prescreen = |_s: &str| Prescreen { lifted: false, gated: true };
-    let (lifter, harness): (Box<dyn Lifter>, String) = match std::env::var("KLL_LL_BASE").ok() {
-        Some(base) if !base.is_empty() => {
-            let token = load_ll_token("ll_token").unwrap_or_default();
-            let client = LuaulifterClient { base, token };
-            let harness = client.fetch_harness("potassium").unwrap_or_default();
-            (Box::new(client), harness)
-        }
-        _ => (Box::new(MockLifter), std::env::var("KLL_HARNESS").unwrap_or_default()),
+    // Real luaulifter client by default (base = luaulifter.com unless KLL_LL_BASE
+    // overrides; token from the OS keychain; harness fetched from the server).
+    // KLL_USE_MOCK=1 forces the offline dev mock.
+    let use_mock = std::env::var("KLL_USE_MOCK").ok().as_deref() == Some("1");
+    let (lifter, harness_raw): (Box<dyn Lifter>, String) = if use_mock {
+        (Box::new(MockLifter), std::env::var("KLL_HARNESS").unwrap_or_default())
+    } else {
+        let base = std::env::var("KLL_LL_BASE")
+            .ok()
+            .filter(|s| !s.is_empty())
+            .or_else(store::effective_endpoint) // Settings override, else the default
+            .unwrap_or_else(|| "https://luaulifter.com".to_string());
+        // token (KLL's own luaulifter API credential, NOT the Roblox key): OS
+        // keychain first, then KLL_LL_TOKEN env, then a local config file — the
+        // keychain can't be written over SSH and env vars don't always propagate to
+        // a GUI launched from Explorer, so the file is the reliable fallback.
+        let token = load_ll_token("ll_token")
+            .ok()
+            .or_else(|| std::env::var("KLL_LL_TOKEN").ok().filter(|s| !s.is_empty()))
+            .or_else(read_token_file)
+            .unwrap_or_default();
+        let client = LuaulifterClient { base, token };
+        let harness = client.fetch_harness("potassium").unwrap_or_default();
+        (Box::new(client), harness)
     };
+    // bake the loader URL into the harness so it runs the loader itself (not a secret)
+    let harness = harness_raw.replace("__KLL_LOADER_URL__", &target);
+    let key = key.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let hwid = hwid.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+
+    // The harness runs the loader itself (URL baked above). KLL writes it to
+    // Potassium's workspace; the user pastes ONE line (shown in the UI, already on
+    // the clipboard) into Potassium's execute box to run it. Potassium autoexec is
+    // unreliable on this build, so a single paste is the trigger. The key rides in
+    // that paste (sets getgenv().script_key in memory), never a file.
     let bridge: Option<LocalPotassium> = match discover(&default_data_dirs()) {
-        Some(inst) if !harness.trim().is_empty() => Some(LocalPotassium::new(inst, harness)),
+        Some(inst) if !harness.trim().is_empty() => Some(LocalPotassium::new(inst, harness.clone())),
         _ => None,
     };
     let bridge_ref = bridge.as_ref().map(|b| b as &dyn PotassiumBridge);
+    // key/HWID scrubbed from the capture before upload — held in memory only.
+    let secrets_owned: Vec<String> = [key, hwid].into_iter().flatten().collect();
+    let secrets: Vec<&str> = secrets_owned.iter().map(String::as_str).collect();
     let outcome = run(
         &target,
         place.unwrap_or(0),
@@ -36,10 +104,14 @@ fn capture(target: String, place: Option<u64>) -> Result<serde_json::Value, Stri
         &prescreen,
         bridge_ref,
         lifter.as_ref(),
-        &[],
+        &secrets,
     )
     .map_err(|e| e.to_string())?;
-    serde_json::to_value(outcome).map_err(|e| e.to_string())
+    let value = serde_json::to_value(outcome).map_err(|e| e.to_string())?;
+    // History row — the loader URL only (the key/HWID were scrubbed and are never
+    // stored). The example demo and the early "Roblox not running" gate aren't runs.
+    store::record(&format!("Loader · {target}"), &value);
+    Ok(value)
 }
 
 /// A bundled, proven example lift — lets the user see the full flow offline
@@ -60,20 +132,34 @@ fn run_example() -> serde_json::Value {
 fn check_prereqs() -> serde_json::Value {
     let r = check();
     let fishstrap = matches!(r.fishstrap, Presence::Found(_));
+    let pot_running = proc::potassium_running();
     let potassium = match &r.potassium {
-        Some(p) if p.confident() => serde_json::json!({ "found": true, "score": p.score }),
-        Some(p) => serde_json::json!({ "found": false, "weak": true, "score": p.score }),
-        None => serde_json::json!({ "found": false }),
+        Some(p) if p.confident() => serde_json::json!({ "found": true, "score": p.score, "running": pot_running }),
+        Some(p) => serde_json::json!({ "found": false, "weak": true, "score": p.score, "running": pot_running }),
+        None => serde_json::json!({ "found": false, "running": pot_running }),
     };
     let actions: Vec<String> = r.actions.iter().map(|a| format!("{a:?}")).collect();
-    serde_json::json!({ "fishstrap": fishstrap, "potassium": potassium, "actions": actions })
+    serde_json::json!({
+        "fishstrap": fishstrap,
+        "fishstrap_running": proc::fishstrap_running(),
+        "roblox_running": proc::roblox_running(),
+        "potassium": potassium,
+        "actions": actions
+    })
 }
 
 /// Download + run the official Fishstrap installer (the UI button is the user's
 /// consent). Repo via KLL_FISHSTRAP_REPO. Potassium has no equivalent — never
 /// downloaded or distributed by this app.
 #[tauri::command]
-fn install_fishstrap() -> Result<String, String> {
+async fn install_fishstrap() -> Result<String, String> {
+    // downloads + runs an installer — off the UI thread too
+    tauri::async_runtime::spawn_blocking(install_fishstrap_blocking)
+        .await
+        .map_err(|e| format!("install task failed: {e}"))?
+}
+
+fn install_fishstrap_blocking() -> Result<String, String> {
     let repo = std::env::var("KLL_FISHSTRAP_REPO")
         .map_err(|_| "set KLL_FISHSTRAP_REPO=owner/repo (official Fishstrap releases)".to_string())?;
     GithubFishstrapInstaller::new(repo)
@@ -81,9 +167,220 @@ fn install_fishstrap() -> Result<String, String> {
         .map(|p| p.display().to_string())
 }
 
+/// Launch Roblox into a game. With a place id it joins that game directly
+/// (Fishstrap handles the roblox:// link); otherwise it opens Fishstrap to pick one.
+#[tauri::command]
+fn launch_roblox(place: Option<u64>) -> Result<String, String> {
+    if let Some(p) = place.filter(|&p| p > 0) {
+        let url = format!("roblox://experiences/start?placeId={p}");
+        // explorer opens the protocol via its handler (Fishstrap), no console window
+        std::process::Command::new("explorer")
+            .arg(&url)
+            .spawn()
+            .map_err(|e| format!("could not open Roblox: {e}"))?;
+        Ok(format!("joining place {p} — Roblox is launching"))
+    } else if let Presence::Found(exe) = check().fishstrap {
+        std::process::Command::new(&exe)
+            .spawn()
+            .map_err(|e| format!("could not launch Fishstrap: {e}"))?;
+        Ok("Fishstrap launched — join your game".into())
+    } else {
+        Err("Fishstrap not found. Install it, or open Roblox yourself.".into())
+    }
+}
+
+/// Launch the user's own Potassium executor (the discovered exe).
+#[tauri::command]
+fn launch_potassium() -> Result<String, String> {
+    match discover(&default_data_dirs()).and_then(|i| i.exe) {
+        Some(exe) => {
+            std::process::Command::new(&exe)
+                .spawn()
+                .map_err(|e| format!("could not launch Potassium: {e}"))?;
+            Ok("Potassium launched — let it attach to Roblox".into())
+        }
+        None => Err("Potassium.exe not found. Open it yourself, then Retry.".into()),
+    }
+}
+
+// =============================================================================
+// Release features: settings, connection test, first-run flag, history, export,
+// version/update. Window controls (win_*) are handled in the frontend via the
+// Tauri JS window API, so there are no Rust commands for them.
+// =============================================================================
+
+/// Public settings for the UI — the token is never returned in full, only whether
+/// one is set and its last four characters.
+fn public_settings() -> serde_json::Value {
+    let c = store::load_config();
+    let tok = store::load_token();
+    let masked = tok.as_ref().map(|t| {
+        let tail: String = t.chars().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect();
+        format!("••••{tail}")
+    });
+    serde_json::json!({
+        "endpoint": c.endpoint,
+        "endpoint_default": "https://luaulifter.com",
+        "token_set": tok.is_some(),
+        "token_masked": masked,
+        "keep_on_top": c.keep_on_top,
+        "reduce_motion": c.reduce_motion,
+    })
+}
+
+#[tauri::command]
+fn get_settings() -> serde_json::Value {
+    public_settings()
+}
+
+#[derive(serde::Deserialize)]
+struct SettingsIn {
+    #[serde(default)]
+    endpoint: String,
+    #[serde(default)]
+    keep_on_top: bool,
+    #[serde(default)]
+    reduce_motion: bool,
+    /// Omitted = keep the saved token; "" = clear it (reset); non-empty = replace.
+    #[serde(default)]
+    token: Option<String>,
+}
+
+#[tauri::command]
+fn save_settings(settings: SettingsIn) -> Result<serde_json::Value, String> {
+    store::save_config(&store::Config {
+        endpoint: settings.endpoint.trim().to_string(),
+        keep_on_top: settings.keep_on_top,
+        reduce_motion: settings.reduce_motion,
+    })?;
+    if let Some(t) = settings.token {
+        store::save_token(Some(&t))?; // "" clears, non-empty saves
+    }
+    Ok(public_settings())
+}
+
+#[tauri::command]
+async fn test_connection(endpoint: Option<String>, token: Option<String>) -> serde_json::Value {
+    tauri::async_runtime::spawn_blocking(move || test_connection_blocking(endpoint, token))
+        .await
+        .unwrap_or_else(|e| serde_json::json!({ "ok": false, "message": format!("test failed: {e}") }))
+}
+
+fn test_connection_blocking(endpoint: Option<String>, token: Option<String>) -> serde_json::Value {
+    let base = endpoint
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(store::effective_endpoint)
+        .unwrap_or_else(|| "https://luaulifter.com".to_string());
+    let token = token
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(store::load_token)
+        .unwrap_or_default();
+    let client = LuaulifterClient { base, token };
+    let t0 = std::time::Instant::now();
+    match client.fetch_harness("potassium") {
+        Ok(h) if !h.trim().is_empty() => serde_json::json!({
+            "ok": true, "message": "Connected", "latency_ms": t0.elapsed().as_millis() as u64
+        }),
+        Ok(_) => serde_json::json!({ "ok": false, "message": "Reached the server but it returned no harness" }),
+        Err(e) => serde_json::json!({ "ok": false, "message": e }),
+    }
+}
+
+fn onboarded_path() -> Option<std::path::PathBuf> {
+    store::kll_dir().map(|d| d.join("onboarded"))
+}
+
+#[tauri::command]
+fn get_onboarded() -> bool {
+    onboarded_path().map(|p| p.exists()).unwrap_or(false)
+}
+
+#[tauri::command]
+fn set_onboarded(value: bool) -> Result<(), String> {
+    let p = onboarded_path().ok_or("no config dir")?;
+    if value {
+        if let Some(d) = p.parent() {
+            std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+        }
+        std::fs::write(p, "1").map_err(|e| e.to_string())?;
+    } else {
+        let _ = std::fs::remove_file(p);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn list_history() -> Vec<serde_json::Value> {
+    store::list()
+}
+
+#[tauri::command]
+fn get_history_item(id: String) -> Option<serde_json::Value> {
+    store::get(&id)
+}
+
+#[tauri::command]
+fn clear_history() -> Result<(), String> {
+    store::clear()
+}
+
+/// Write the current output to the user's Downloads folder and return the path.
+#[tauri::command]
+fn save_output(text: String, suggested_name: Option<String>) -> Result<String, String> {
+    if text.is_empty() {
+        return Err("nothing to save".into());
+    }
+    let raw = suggested_name.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "kll-result.txt".into());
+    let name = std::path::Path::new(&raw)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("kll-result.txt")
+        .to_string();
+    let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    let dir = std::env::var(home)
+        .ok()
+        .map(|h| std::path::PathBuf::from(h).join("Downloads"))
+        .ok_or("no Downloads directory")?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join(name);
+    std::fs::write(&path, text).map_err(|e| e.to_string())?;
+    Ok(path.display().to_string())
+}
+
+#[tauri::command]
+fn app_version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
+}
+
+#[tauri::command]
+fn check_update() -> serde_json::Value {
+    // No update server yet — always report current (the frontend shows "up to date").
+    serde_json::json!({ "available": false, "current": env!("CARGO_PKG_VERSION") })
+}
+
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![capture, check_prereqs, install_fishstrap, run_example])
+        .invoke_handler(tauri::generate_handler![
+            capture,
+            check_prereqs,
+            install_fishstrap,
+            run_example,
+            launch_roblox,
+            launch_potassium,
+            get_settings,
+            save_settings,
+            test_connection,
+            get_onboarded,
+            set_onboarded,
+            list_history,
+            get_history_item,
+            clear_history,
+            save_output,
+            app_version,
+            check_update
+        ])
         .run(tauri::generate_context!())
         .expect("error while running KLL");
 }
